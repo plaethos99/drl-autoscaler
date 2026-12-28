@@ -1,0 +1,11 @@
+run_id,policy,shadow,steps,sla_violation_pct,mean_p95_ms,max_p95_ms,avg_units,cost,scaling_actions,failed_reads
+vm-static6-paper5min-20261228-070342,static,0,60,26.67,428.4,1380.0,6.0,180.0,0,0
+vm-static7-paper5min-20261228-070914,static,0,60,18.33,274.7,915.0,7.0,210.0,0,0
+vm-rl-paper5min-20261228-071445,rl,0,60,16.67,312.0,1240.4,6.4,192.0,20,0
+vm-static6-azure_typical-20261228-072018,static,0,60,36.67,422.4,1327.6,6.0,180.0,0,0
+vm-static7-azure_typical-20261228-072550,static,0,60,20.0,325.6,896.9,7.0,210.0,0,0
+vm-rl-azure_typical-20261228-073121,rl,0,60,15.0,316.4,878.1,6.55,196.5,20,0
+vm-static6-paper5min-20261228-073655,static,0,60,23.33,350.4,979.7,6.0,180.0,0,0
+vm-static7-paper5min-20261228-074226,static,0,60,21.67,288.5,868.3,7.0,210.0,0,0
+vm-rl-paper5min-20261228-074758,rl,0,60,6.67,234.4,818.7,6.2,186.0,24,0
+vm-static6-azure_typical-20261228-075331,static,0,60,35.0,444.4,1290.4,6.0,180.0,0,0

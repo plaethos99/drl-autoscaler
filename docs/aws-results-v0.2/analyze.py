@@ -1,5 +1,6 @@
 """Summarise the AWS runs in summary.csv: mean ± SD per scenario and method, Welch t-test and exact
-Mann-Whitney U test (two-sided) of RL against each baseline present (hpa, hpa40, threshold, static, static6). Pure Python.
+Mann-Whitney U test (two-sided) of RL against each baseline present (hpa, hpa40, threshold, static, static6,
+static7). Pure Python.
 
     python docs/aws-results-v0.2/analyze.py docs/aws-results-v0.2/summary.csv
 """
@@ -11,7 +12,7 @@ import math
 import statistics as st
 import sys
 
-ORDER = ["rl", "hpa", "hpa40", "threshold", "static", "static6"]
+ORDER = ["rl", "hpa", "hpa40", "threshold", "static", "static6", "static7"]
 METRICS = ["sla_violation_pct", "mean_p95_ms", "max_p95_ms", "avg_units", "cost", "scaling_actions"]
 
 

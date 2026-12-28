@@ -117,9 +117,9 @@ pods: its average of 6 is made of periods with 4–5 ready pods and periods with
   routing over a changing pod set), and the simulator does not charge enough for them.
 * **This is a simulator-to-reality gap, not a tuning detail.** In the simulator RL was at 5–6 % violations and
   static 4 pods at 11–21 %; on AWS every method is worse, and frequent scaling hurts more than the simulator
-  predicts. On the VM tier (`../aws-results-v0.2`) a resize takes effect at once (`docker update --cpus`), so the
-  effect may be smaller there, but RL was not compared with an equal-cost static allocation on that tier either
-  (static 4 units vs RL's 6.4); that check is still open.
+  predicts. On the VM tier, where a resize takes effect at once (`docker update --cpus`), the
+  [same check](../aws-results-v0.2/README.md#equal-cost-check-rl-vs-a-fixed-6-or-7-units-2026-12-28) came out the other
+  way: RL has 54–85 % fewer violations than a fixed 6 units, for 4–7 % more CPU.
 * **Real traffic is harder for every method** (+8 to +22 points of violations).
 
 ## What this means for the next model

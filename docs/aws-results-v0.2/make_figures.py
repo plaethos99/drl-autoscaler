@@ -3,7 +3,8 @@
     python docs/aws-results-v0.2/make_figures.py
 
 Reads docs/aws-results-v0.2/summary.csv (this test), docs/aws-results-2026-11-26/summary.csv (model-v0.1,
-earlier session) and docs/sim-results-v0.2/sim_eval_results.csv (simulator, per episode). Needs matplotlib.
+earlier session), docs/sim-results-v0.2/sim_eval_results.csv (simulator, per episode) and, if present,
+docs/aws-results-v0.2/summary-equal-cost.csv (RL vs static 6 / 7 units, later session). Needs matplotlib.
 """
 from __future__ import annotations
 
@@ -37,7 +38,7 @@ plt.rcParams.update({
 def load(path):
     rows = [r for r in csv.DictReader(open(path)) if r["shadow"] == "0" and "calibrate" not in r["run_id"]]
     for r in rows:
-        r["scenario"] = r["run_id"].split("-")[2]
+        _, r["variant"], r["scenario"] = r["run_id"].split("-")[:3]   # run_test.sh variant (static6, static7)
     return rows
 
 
@@ -152,6 +153,49 @@ def fig_sim_vs_aws(rows):
     plt.close(fig)
 
 
+def fig_equal_cost(rows, rows_v02):
+    """Equal-cost check: SLA violations and mean p95 against allocated CPU, RL vs the fixed-allocation line."""
+    stat = [("static", 4), ("static6", 6), ("static7", 7)]
+    blue, green = METHODS[0][2], METHODS[2][2]
+    panels = [("sla_violation_pct", "SLA violations (% of 5 s steps)"), ("mean_p95_ms", "Mean p95 latency (ms)")]
+    fig, axes = plt.subplots(2, 2, figsize=(10, 7), sharex=True, sharey="row")
+    for ri, (metric, ylab) in enumerate(panels):
+        for ax, (sc, title) in zip(axes[ri], SCEN):
+            pts = []
+            for var, units in stat:
+                src = rows_v02 if var == "static" else rows
+                v = [float(r[metric]) for r in src if r["scenario"] == sc and r["variant"] == var]
+                if not v:
+                    continue
+                pts.append((units, st.mean(v)))
+                old = var == "static"
+                ax.scatter([units] * len(v), v, s=30, color=SURFACE if old else green, edgecolors=green,
+                           linewidths=1.6 if old else 0.8, zorder=3)
+            ax.plot(*zip(*pts), color=green, linewidth=2, zorder=2)
+            rl = [r for r in rows if r["scenario"] == sc and r["variant"] == "rl"]
+            ax.scatter([float(r["avg_units"]) for r in rl], [float(r[metric]) for r in rl], s=34, color=blue,
+                       edgecolors=SURFACE, linewidths=0.8, zorder=4, clip_on=False)
+            if metric == "mean_p95_ms":
+                ax.axhline(500, color=INK2, linestyle=(0, (4, 3)), linewidth=1, zorder=1)
+            if ri == 0:
+                ax.set_title(title.replace("\n", " "), loc="left")
+            else:
+                ax.set_xlabel("Average CPU allocated (units of 0.05 vCPU)  →  more cost")
+            ax.set_xlim(3.7, 7.3)
+            ax.grid(axis="x", color=GRID, linewidth=0.8)
+        axes[ri][0].set_ylabel(ylab + "  →  worse")
+        axes[ri][0].set_ylim(0, None)      # after both panels: the row shares its y axis
+    dot = lambda **k: plt.Line2D([], [], marker="o", linestyle="", markersize=5.5, **k)  # noqa: E731
+    fig.legend([dot(color=blue), dot(color=green), dot(color=green, markerfacecolor=SURFACE),
+                plt.Line2D([], [], color=green, linewidth=2), plt.Line2D([], [], color=INK2, linestyle=(0, (4, 3)))],
+               ["RL (DDPG v0.2), one run", "Static 6 / 7 units, one run", "Static 4 units (November session)",
+                "Mean of the static runs", "SLA: p95 ≤ 500 ms"], loc="upper center", ncol=5, fontsize=8,
+               bbox_to_anchor=(0.5, 1.0))
+    fig.tight_layout(rect=(0, 0, 1, 0.95))
+    fig.savefig(OUT / "aws_equal_cost.png", dpi=200)
+    plt.close(fig)
+
+
 def main():
     OUT.mkdir(exist_ok=True)
     rows = load(DOCS / "aws-results-v0.2" / "summary.csv")
@@ -159,6 +203,9 @@ def main():
     fig_metrics(rows)
     fig_tradeoff(rows, rows_v01)
     fig_sim_vs_aws(rows)
+    equal = DOCS / "aws-results-v0.2" / "summary-equal-cost.csv"
+    if equal.exists():
+        fig_equal_cost(load(equal), rows)
     print("wrote", ", ".join(p.name for p in sorted(OUT.glob("*.png"))))
 
 
