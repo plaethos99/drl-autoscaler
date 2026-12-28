@@ -48,7 +48,7 @@ set_units() {
     kubectl -n "$NS" scale deployment/classifier --replicas="$1" >/dev/null
     kubectl -n "$NS" rollout status deployment/classifier --timeout=300s >/dev/null
   else
-    docker update --cpus "$(python3 -c "print($1 * $CPU_UNIT)")" imgsvc-classifier >/dev/null
+    docker update --cpus "$(python3 -c "print(f'{$1 * $CPU_UNIT:.3f}')")" imgsvc-classifier >/dev/null
   fi
 }
 
