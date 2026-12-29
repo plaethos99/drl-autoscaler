@@ -4,6 +4,7 @@
 # Instance: c6i.2xlarge (8 vCPU). The classifier needs up to 4 cores (8 units x 0.5); the rest
 # (gateway, resizer, Locust, controller) uses the other 4. On a smaller box (e.g. the Free Plan's
 # 2-vCPU m7i-flex.large) the unit shrinks to 0.05 vCPU, so 8 units = 0.4 core (see below).
+# LOADGEN_HOST=<private ip>: separate load-generator box (optional; can be set later with install-dashboard.sh).
 # Progress: /var/log/drl-setup.log
 set -euxo pipefail
 exec > >(tee -a /var/log/drl-setup.log) 2>&1
@@ -57,7 +58,8 @@ for name in ("metadata.json", "vm_best.zip"):
 EOF
 
 # Demo dashboard on :8501 (systemd service drl-dashboard; login in ~ubuntu/dashboard-login.txt).
-bash "$DIR/agent/scripts/install-dashboard.sh" || echo "dashboard install failed (see above)"
+bash "$DIR/agent/scripts/install-dashboard.sh" ${LOADGEN_HOST:+"http://$LOADGEN_HOST:8089"} \
+  || echo "dashboard install failed (see above)"
 
 touch /opt/drl-setup-done
 echo "setup finished ($(nproc) vCPU, CPUS_PER_UNIT=$CPU_UNIT)"

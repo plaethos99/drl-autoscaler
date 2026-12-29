@@ -1,0 +1,41 @@
+# Checks the AWS testbed scripts without an AWS account: Terraform plan against a mock, shellcheck, script tests.
+name: infra
+
+on:
+  push:
+    branches: [main]
+    paths: ["infra/**", "agent/scripts/**", ".github/workflows/infra.yml"]
+  pull_request:
+    paths: ["infra/**", "agent/scripts/**", ".github/workflows/infra.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: infra/aws } }
+    steps:
+      - uses: actions/checkout@v4
+      # The version that testbed.sh downloads, so this also checks that download.
+      - name: Install Terraform the way testbed.sh does
+        run: |
+          sudo rm -f "$(command -v terraform || echo /nonexistent)"
+          ./testbed.sh status 2>&1 | tee out.txt || true
+          grep -q "no testbed yet" out.txt
+          echo /tmp/drl-testbed-bin >> "$GITHUB_PATH"
+          echo TF_DATA_DIR=/tmp/drl-testbed-terraform >> "$GITHUB_ENV"
+      - run: terraform version
+      - run: terraform fmt -check -diff -recursive
+      - run: terraform validate
+      - run: terraform test
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck -S warning infra/aws/testbed.sh agent/scripts/*.sh
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install pytest
+      - run: python -m pytest -q infra/tests

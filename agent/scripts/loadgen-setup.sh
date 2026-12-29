@@ -14,7 +14,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
 apt-get install -y git python3-venv
 rm -rf "$DIR"
-git clone --depth 1 "$REPO_URL" "$DIR"
+git clone --depth 1 --branch "${BRANCH:-main}" "$REPO_URL" "$DIR"
 python3 -m venv /opt/venv
 /opt/venv/bin/pip install --upgrade pip
 /opt/venv/bin/pip install -r "$DIR/loadgen/requirements.txt"

@@ -22,4 +22,4 @@ jobs:
         with: { python-version: "3.12" }
       - run: pip install numpy requests pytest flask pyyaml
       - run: python -m pytest -q
-      - run: bash -n scripts/ec2-setup.sh && bash -n scripts/run_test.sh && bash -n scripts/run_all.sh && bash -n scripts/install-dashboard.sh && bash -n scripts/loadgen-setup.sh && bash -n scripts/k8s-setup.sh
+      - run: bash -n scripts/ec2-setup.sh && bash -n scripts/run_test.sh && bash -n scripts/run_all.sh && bash -n scripts/install-dashboard.sh && bash -n scripts/loadgen-setup.sh && bash -n scripts/k8s-setup.sh && bash -n scripts/run_suite.sh
