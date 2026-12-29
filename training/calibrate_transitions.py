@@ -111,7 +111,9 @@ def design(ns, runs, profile, cpu_mu, max_p95, seeds=8):
     """Regression rows. Measured values of step t+1 describe the window that ends with step t."""
     X, y, group, step = [], [], [], []
     for gi, (run_id, r) in enumerate(runs.items()):
-        rps, ready = r["rps"][1:], r["ready"][:-1]
+        # Pods that served during step t: the count read at t+1. A removal acts right after the decision at t and a
+        # pod that joins (11.7 s = 2.3 steps after the decision) serves most of its first step.
+        rps, ready = r["rps"][1:], r["ready"][1:]
         pred = replay(ns, step_load(run_id, rps), ready, profile, seeds)
         n = len(pred)
         change = np.diff(ready, prepend=ready[0])
@@ -179,6 +181,19 @@ def to_profile(m) -> dict:
         last = max((j + 1 for j, i in enumerate(idx) if m["lo"][i] > 0), default=0)
         out[name] = tuple(round(max(0.0, float(m["beta"][i])), 2) for i in list(idx)[:last])
     return {**out, "p95_noise": round(m["sd"], 2), "p95_noise_rho": round(max(0.0, m["rho"]), 2)}
+
+
+def refine(ns, runs, prof, steady=None, rounds=5, max_p95=5000.0):
+    """The regression is linear, a 15 s p95 is not (one slow step sets it), so it overstates short effects. Replay
+    with the effects switched on and move them until the regression finds nothing left."""
+    prof, cpu_mu = dict(prof), 3.9 * ns["PROFILES"]["k8s"]["cpu_mu_ratio"]
+    for _ in range(rounds if prof["after_up"] or prof["after_down"] else 0):
+        now = {k: prof[k] for k in ("after_up", "after_down")}
+        X, y, _, _ = design(ns, runs, {**STEADY, **(steady or {}), **now}, cpu_mu, max_p95, seeds=4)
+        beta = np.linalg.lstsq(X, y, rcond=None)[0]
+        for key, start in (("after_up", 4), ("after_down", 4 + LAGS)):
+            prof[key] = tuple(max(0.0, v + 0.5 * float(beta[start + j])) for j, v in enumerate(prof[key]))
+    return {k: tuple(round(x, 2) for x in v) if isinstance(v, tuple) else v for k, v in prof.items()}
 
 
 def closed_loop(ns, profile, scenario, method, peak_rps, seeds=30, model=None):
@@ -268,7 +283,7 @@ def main(argv=None):
         print(f"  {name:22s} {m['beta'][i]:+.2f}  [{m['lo'][i]:+.2f}, {m['hi'][i]:+.2f}]"
               + (f"   p95 x{math.exp(m['beta'][i]):.2f}" if i >= 4 else ""))
     print(f"scatter left: SD {m['sd']:.2f} (log), step-to-step correlation {m['rho']:.2f}")
-    new = {"p95_window": True, **steady, **to_profile(m)}
+    new = {"p95_window": True, **steady, **refine(ns, runs, to_profile(m), steady)}
     if st:
         new["startup_steps"] = (int(np.percentile(st, 10)), int(np.percentile(st, 90)))
     print("profile:", new)

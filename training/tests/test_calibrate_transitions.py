@@ -52,23 +52,23 @@ def recovered(tmp_path_factory):
         db = str(tmp_path_factory.mktemp(name) / "d.sqlite")
         fake_db(db, truth)
         runs = ct.load_runs(db)
-        out[name] = (ct.measure(NS, runs, boot=100), ct.startup_steps(runs))
+        m = ct.measure(NS, runs, boot=100)
+        out[name] = (m, ct.startup_steps(runs), ct.refine(NS, runs, ct.to_profile(m)))
     return out
 
 
 def test_recovers_known_effects(recovered):
-    m, startup = recovered["effect"]
-    b = m["beta"]
-    assert b[4] == pytest.approx(0.6, abs=0.25) and b[7] == pytest.approx(0.5, abs=0.25)
+    m, startup, prof = recovered["effect"]
     assert m["lo"][4] > 0 and m["lo"][7] > 0
-    prof = ct.to_profile(m)
-    assert prof["after_up"][0] > 0.3 and prof["after_down"][0] > 0.2 and 0.05 < prof["p95_noise"] < 0.45
+    assert prof["after_up"][0] == pytest.approx(0.6, abs=0.2) and prof["after_down"][0] == pytest.approx(0.5, abs=0.2)
+    assert sum(prof["after_up"][2:]) + sum(prof["after_down"][1:]) < 0.25 and 0.1 < prof["p95_noise"] < 0.35
     assert np.median(startup) == 3      # start-up 2 steps: the pod serves during step 2, so reading 3 is the first to see it
 
 
 def test_finds_nothing_when_there_is_nothing(recovered):
-    b = recovered["none"][0]["beta"]
-    assert np.abs(b[4:]).max() < 0.25
+    m, _, prof = recovered["none"]
+    assert np.abs(m["beta"][4:]).max() < 0.25              # chance level for 24 runs; no bias with 120 runs
+    assert sum(prof["after_up"]) + sum(prof["after_down"]) < 0.15
 
 
 def test_step_load_keeps_the_recorded_level_and_restores_bursts():
