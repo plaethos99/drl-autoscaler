@@ -37,7 +37,7 @@ WINDOW = 3               # p95 and req/s are read over 15 s = 3 steps
 # Tier being calibrated, its req/s per unit within the SLA (MU_PER_UNIT) and the base latency; main() sets them.
 CFG = dict(tier="k8s", mu=3.9, overhead=60.0)
 GRIDS = {"k8s": ((2.0, 2.56, 3.2, 4.0), (0.5, 1.0, 1.5), (2.0, 3.0, 4.5, 6.0, 9.0)),          # lat_mu_ratio, k_s, k_q
-         "k8s_resize": ((1.03, 1.08, 1.15, 1.3, 1.6), (0.0, 0.25, 0.5, 1.0), (1.0, 2.0, 3.0, 4.5, 6.0))}
+         "k8s_resize": ((1.03, 1.15, 1.3, 1.6, 2.0, 2.6), (0.0, 0.25, 0.5), (2.0, 4.5, 6.0, 9.0, 13.0, 18.0))}
 
 
 def cpu_mu_of(ns) -> float:
@@ -245,9 +245,16 @@ AWS = {("paper5min", "rl"): (19.0, 6.0), ("paper5min", "hpa70"): (50.7, 2.4), ("
        ("azure_typical", "static6"): (15.7, 6.0)}
 
 
+# Calibration runs of the resize tier (2026-12-29, one run each, 61 users)
+AWS_RESIZE = {("paper5min", "static5"): (21.7, 5.0), ("paper5min", "hpa70"): (11.7, 5.1),
+              ("azure_typical", "static4"): (56.7, 4.0)}
+
+
 def check(ns, new, peak_rps, seeds=30):
-    model = None
+    model, measured = None, AWS if CFG["tier"] == "k8s" else AWS_RESIZE
     try:
+        if CFG["tier"] != "k8s":
+            raise ValueError(f"none for {CFG['tier']} yet")
         sys.path.insert(0, str(ROOT / "agent"))
         from autoscaler.modelstore import TrainedModel
         model = TrainedModel("k8s", "plaethos99/drl-autoscaler", "model-v0.3",
@@ -256,7 +263,7 @@ def check(ns, new, peak_rps, seeds=30):
         print("RL model not available, checking the baselines only:", exc)
     print("\nSLA violations % (avg pods)   AWS          steady model    with measured effects")
     err = [[], []]
-    for (scen, method), (viol, pods) in AWS.items():
+    for (scen, method), (viol, pods) in measured.items():
         if method == "rl" and model is None:
             continue
         cells = [closed_loop(ns, prof, scen, method, peak_rps, seeds, model) for prof in (OLD, new)]
@@ -302,8 +309,10 @@ def main(argv=None):
     new = {"p95_window": True, **steady, **refine(ns, runs, to_profile(m), steady)}
     if st:
         new["startup_steps"] = (int(np.percentile(st, 10)), int(np.percentile(st, 90)))
+    if a.tier == "k8s_resize":            # applied by the next reading = no delay in the simulator
+        new["startup_steps"] = (0, 0)
     print("profile:", new)
-    if a.check and a.tier == "k8s":
+    if a.check:
         check(ns, new, a.peak_rps)
 
 
