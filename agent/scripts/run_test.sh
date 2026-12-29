@@ -8,6 +8,7 @@
 #   ./run_test.sh rl        [scenario] # model controls the classifier
 #   ./run_test.sh rl-shadow [scenario] # model only logs; the allocation stays fixed
 #   ./run_test.sh threshold [scenario] # HPA-like baseline (our rule, same 5 s loop as the agent)
+#   ./run_test.sh threshold50 [scenario] # same, other CPU target (threshold<percent>, default 70)
 #   ./run_test.sh hpa       [scenario] # k8s only: the cluster's own HorizontalPodAutoscaler (70 % CPU target)
 #   ./run_test.sh hpa40     [scenario] # same, other CPU target (hpa<percent>)
 #   ./run_test.sh static    [scenario] # fixed 4 units, the simulator's static baseline
@@ -25,7 +26,7 @@ set -euo pipefail
 
 DIR=/opt/drl-autoscaler
 VENV=/opt/venv
-POLICY="${1:?usage: run_test.sh calibrate|rl|rl-shadow|threshold|hpa[pct]|static[units]|random [scenario]}"
+POLICY="${1:?usage: run_test.sh calibrate|rl|rl-shadow|threshold[pct]|hpa[pct]|static[units]|random [scenario]}"
 SCENARIO="${2:-paper5min}"
 TIER="${TIER:-vm}"
 MU="${MU_PER_UNIT:-9.5}"
@@ -81,7 +82,9 @@ case "$POLICY" in
               PEAK_DEFAULT="$CAL_PEAK_USERS" ;;
   rl)         ARGS=(--policy rl);            START="$START_UNITS" ;;
   rl-shadow)  ARGS=(--policy rl --shadow);   START="$START_UNITS" ;;
-  threshold)  ARGS=(--policy threshold);     START="$START_UNITS" ;;
+  threshold|threshold[0-9]*)
+              T="${POLICY#threshold}"
+              ARGS=(--policy threshold --cpu-target "${T:-70}"); START="$START_UNITS" ;;
   hpa|hpa[0-9]*)
               [ "$TIER" = k8s ] || { echo "hpa needs TIER=k8s"; exit 1; }
               HPA_TARGET="${POLICY#hpa}"; HPA_TARGET="${HPA_TARGET:-70}"

@@ -30,6 +30,7 @@ def main(argv=None):
     r.add_argument("--run-id", default="")
     r.add_argument("--start-units", type=int, default=0, help="set this allocation before starting")
     r.add_argument("--static-units", type=int, default=0)
+    r.add_argument("--cpu-target", type=float, help="threshold policy: CPU target in %% (default 70)")
     r.add_argument("--mu", type=float, help="requests/s per unit (overrides MU_PER_UNIT)")
     r.add_argument("--release", help="model release tag (overrides MODEL_RELEASE)")
     r.add_argument("--db", help="SQLite path (overrides DECISION_DB)")
@@ -56,6 +57,8 @@ def main(argv=None):
                      start_units=a.start_units, static_units=a.static_units)
         if a.mu:
             s.mu_per_unit = a.mu
+        if a.cpu_target:
+            s.hpa_target = a.cpu_target / 100.0
         if a.release:
             s.model_release = a.release
         if a.db:
