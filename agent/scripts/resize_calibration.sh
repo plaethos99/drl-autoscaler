@@ -10,7 +10,7 @@ if [ "${1:-}" != --run ]; then
 fi
 export SCALING=resize KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 R="$HOME/results-resize"; mkdir -p "$R"
-cd /opt/drl-autoscaler/agent/scripts
+cd /opt/drl-autoscaler/agent/scripts || exit 1
 kubectl version | tee "$R/version.txt"
 kubectl -n imgsvc get pods
 kubectl -n imgsvc wait --for=condition=Ready pod --all --timeout=300s >/dev/null

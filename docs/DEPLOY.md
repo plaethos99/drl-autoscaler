@@ -6,6 +6,9 @@ the demo dashboard on one EC2 instance, and the load generator on a second one. 
 the AWS web console. Nothing is installed by hand; each instance sets itself up on first boot from a script
 in this repository.
 
+**Shortcut:** [`infra/aws/testbed.sh`](../infra/aws/README.md) creates the same machines with Terraform and runs the test
+sets with one command each. This page is the manual way, and explains the choices.
+
 Time: about 20 minutes to deploy, then about 1 hour for the full set of measured runs. The Kubernetes tier adds a
 third instance; see [Kubernetes tier](#kubernetes-tier-a-third-instance-with-k3s).
 

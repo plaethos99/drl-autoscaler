@@ -32,7 +32,7 @@ case "${1:-}" in
       bash "$SELF" --tests
     ;;
   --tests)
-    cd /opt/drl-autoscaler/agent/scripts
+    cd /opt/drl-autoscaler/agent/scripts || exit 1
     if [ "${SCALING:-}" = resize ]; then R="$HOME/results-resize"; else R="$HOME/results"; fi
     export SCALING="${SCALING:-}" ${PEAK_USERS:+PEAK_USERS}
     mkdir -p "$R"
@@ -59,7 +59,7 @@ case "${1:-}" in
         done
       done
     done
-    cd /opt/drl-autoscaler/agent
+    cd /opt/drl-autoscaler/agent || exit 1
     /opt/venv/bin/python -m autoscaler report --db "$R/decisions.sqlite" \
       --csv "$R/summary.csv"
     echo "== $(date -u +%T) UTC: ALL DONE"
