@@ -80,7 +80,7 @@ esac
 '''
 
 
-def testbed(tmp_path, *args, ids=IDS, **env):
+def run_testbed(tmp_path, *args, ids=IDS, **env):
     work = tmp_path / "infra"
     shutil.copytree(ROOT / "infra/aws", work, dirs_exist_ok=True, ignore=shutil.ignore_patterns("results", ".terraform*"))
     bin_ = tmp_path / "bin"
@@ -97,7 +97,7 @@ def testbed(tmp_path, *args, ids=IDS, **env):
 
 
 def test_starts_the_suite_on_the_right_box(tmp_path):
-    r, log = testbed(tmp_path, "test", "resize", REPEATS="3")
+    r, log = run_testbed(tmp_path, "test", "resize", REPEATS="3")
     assert r.returncode == 0, r.stdout + r.stderr
     start = next(line for line in log.split("ssm send-command") if "run_suite.sh resize" in line)
     assert "--instance-ids i-k8s" in start and "REPEATS='3'" in start and "STOP_WHEN_DONE=1" in start
@@ -105,26 +105,26 @@ def test_starts_the_suite_on_the_right_box(tmp_path):
 
 
 def test_smoke_is_one_rl_run(tmp_path):
-    r, log = testbed(tmp_path, "smoke", "vm")
+    r, log = run_testbed(tmp_path, "smoke", "vm")
     assert r.returncode == 0, r.stdout + r.stderr
     assert "REPEATS='1' SCENARIOS='paper5min' POLICIES='rl'" in log and "run_suite.sh vm" in log
 
 
 def test_only_one_suite_at_a_time(tmp_path):
-    r, log = testbed(tmp_path, "test", "vm", BUSY="i-k8s")
+    r, log = run_testbed(tmp_path, "test", "vm", BUSY="i-k8s")
     assert r.returncode != 0 and "already running on i-k8s" in r.stderr and "run_suite.sh" not in log
 
 
 def test_missing_box_and_odd_values_are_refused(tmp_path):
-    r, log = testbed(tmp_path, "test", "vm", ids={"loadgen": "i-load", "k8s": "i-k8s"})
+    r, log = run_testbed(tmp_path, "test", "vm", ids={"loadgen": "i-load", "k8s": "i-k8s"})
     assert r.returncode != 0 and "no vm box" in r.stderr
-    r, log = testbed(tmp_path, "test", "vm", POLICIES="rl'; reboot")
+    r, log = run_testbed(tmp_path, "test", "vm", POLICIES="rl'; reboot")
     assert r.returncode != 0 and "unexpected character" in r.stderr and "start-instances" not in log
 
 
 def test_down_keeps_everything_when_the_download_fails(tmp_path):
-    r, log = testbed(tmp_path, "down", SYNC_FAILS="1")
+    r, log = run_testbed(tmp_path, "down", SYNC_FAILS="1")
     assert r.returncode != 0 and "terraform destroy" not in log
-    r, log = testbed(tmp_path, "down")
+    r, log = run_testbed(tmp_path, "down")
     assert r.returncode == 0, r.stdout + r.stderr
     assert log.index("s3 sync") < log.index("terraform destroy")

@@ -133,7 +133,7 @@ bash /opt/drl-autoscaler/agent/scripts/run_suite.sh $1 && sleep 5 && head -n 1 /
 
 results() {
   mkdir -p results
-  aws s3 sync "s3://$BUCKET" results
+  aws s3 sync "s3://$BUCKET" results || return 1   # "set -e" is off inside "results || die"
   local last; last=$(ls -t results/*.csv 2>/dev/null | head -n 1 || true)
   if [ -n "$last" ]; then say "$last"; column -s, -t < "$last" || cat "$last"; else say "no finished test set yet"; fi
 }
