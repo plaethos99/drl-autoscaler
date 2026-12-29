@@ -61,7 +61,7 @@ def test_recovers_known_effects(recovered):
     assert m["lo"][4] > 0 and m["lo"][7] > 0
     prof = ct.to_profile(m)
     assert prof["after_up"][0] > 0.3 and prof["after_down"][0] > 0.2 and 0.05 < prof["p95_noise"] < 0.45
-    assert np.median(startup) == 2
+    assert np.median(startup) == 3      # start-up 2 steps: the pod serves during step 2, so reading 3 is the first to see it
 
 
 def test_finds_nothing_when_there_is_nothing(recovered):
