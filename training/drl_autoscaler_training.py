@@ -2,8 +2,8 @@
 # # DRL Autoscaler — Simulator + Training (Objectives 1 & 2)
 #
 # This notebook:
-# 1. Builds a **simulated cloud environment** (Gymnasium) with three modes:
-#    `k8s` (replicas), `vm` (cgroup CPU quota), `function` (provisioned concurrency).
+# 1. Builds a **simulated cloud environment** (Gymnasium) with four modes:
+#    `k8s` (replicas), `k8s_resize` (CPU of one running pod), `vm` (cgroup CPU quota), `function` (provisioned concurrency).
 # 2. Generates **synthetic workloads** (steady, periodic, ramp, spike, 5-minute paper scenario)
 #    plus **held-out** patterns the agent never trains on.
 # 3. Trains **PPO, DQN, DDPG** with several seeds and the same network architecture.
@@ -40,9 +40,10 @@ from gymnasium import spaces
 
 # ----------------------------- CONFIG ---------------------------------------------------------
 QUICK = os.environ.get("QUICK") == "1"   # set True for a tiny smoke run (few minutes)
-# One model per tier. model-v0.3 and v0.4 retrain only the k8s tier (v0.4: real cost of adding pods, measured on
-# AWS); the vm and function models stay at model-v0.2. MODES=k8s,vm,function trains all three.
-MODES = os.environ.get("MODES", "k8s").split(",")
+# One model per tier. model-v0.5 trains only k8s_resize (one pod, CPU resized while it runs). The k8s tier (number
+# of pods) stays at model-v0.3: v0.4, trained with the measured cost of new pods, did not beat a fixed allocation.
+# vm and function stay at model-v0.2. MODES=k8s,k8s_resize,vm,function trains all four.
+MODES = os.environ.get("MODES", "k8s_resize").split(",")
 ALGOS = ["PPO", "DQN", "DDPG"]      # comparative study (Objective 1)
 SEEDS = [0, 1, 2, 3, 4]             # 5 seeds (v0.2 paper run)
 TIMESTEPS = 300_000                 # per (mode, algo, seed); v0.3: 150 000 (p95 is noisy now, so learning is slower)
@@ -93,11 +94,14 @@ PROFILES = {
                 hpa_util_cap=1.0, hpa_metric_steps=3,
                 p95_window=True, after_up=(0.74,), after_down=(), p95_noise=0.65, p95_noise_rho=0.72),
     # Same cluster, but ONE classifier pod whose CPU is resized while it runs (in-place pod resize, stable since
-    # Kubernetes 1.35): 1..8 units = 0.1..0.8 vCPU, active 0.11 s after the decision (AWS, 2026-12-29).
-    "k8s_resize": dict(min_units=1, max_units=8, mu=(6.8, 7.6), overhead_ms=(45.0, 75.0),
+    # Kubernetes 1.35): 1..8 units = 0.1..0.8 vCPU, active 0.11 s after the decision. Calibrated on AWS
+    # (2026-12-29, 6 runs, training/calibrate_transitions.py --tier k8s_resize): 7.2 req/s per unit within the
+    # SLA, 7.4 at 100 % CPU; one shared queue whose p95 hardly depends on the size (~50 ms + queueing) until the
+    # CPU is used up; no measurable cost of a change itself.
+    "k8s_resize": dict(min_units=1, max_units=8, mu=(6.8, 7.6), overhead_ms=(40.0, 65.0),
                        startup_steps=(0, 0), unit_cost=1.0, cold_ms=(0.0, 0.0), max_queue_s=10.0,
-                       latency="shared", lat_mu_ratio=1.03, cpu_mu_ratio=1.03, k_service=0.0, k_queue=2.0,
-                       hpa_util_cap=1.0, p95_window=True),
+                       latency="shared", lat_mu_ratio=2.0, cpu_mu_ratio=1.03, k_service=0.0, k_queue=13.0,
+                       hpa_util_cap=1.0, p95_window=True, p95_noise=0.76, p95_noise_rho=0.72),
     # unit = a slice of one container's cgroup CPU quota (AWS testbed: 0.05 vCPU, 1..8 units); changes apply
     # instantly. Calibrated on AWS (training/calibrate_vm.py, 584 steps, 10 runs): ONE server whose speed
     # grows with the quota ("shared"), mu 3.7-4.1 req/s per unit across runs (3.5 from CPU time per
@@ -480,9 +484,9 @@ class CloudScalingEnv(gym.Env):
 
 # %%
 class HPABaseline:
-    name = "HPA"
     def __init__(self, target=0.70, window=6):
         self.target, self.window = target, window
+        self.name = "HPA" if target == 0.70 else f"HPA-{round(100 * target)}"
     def reset(self):
         self.history, self.seen, self.age = [], None, 0
     def act(self, env):
@@ -514,7 +518,9 @@ class StaticBaseline:
 
 # Fixed allocations around what RL uses: on AWS a fixed 6 pods beat model-v0.3 at the same cost, so "better than
 # HPA and static 4" is not enough. Section 8b compares RL with the fixed allocation of the same average size.
-STATIC_UNITS = {"k8s": [5, 6, 7, 8], "vm": [5, 6, 7, 8]}
+STATIC_UNITS = {"k8s": [5, 6, 7, 8], "k8s_resize": [2, 3, 5, 6, 7, 8], "vm": [5, 6, 7, 8]}
+# Other CPU targets for the threshold rule, so that RL is not only compared with one that is badly tuned.
+HPA_TARGETS = {"k8s_resize": [0.5, 0.6]}
 
 # %% [markdown]
 # ## 5. Quick sanity checks of the simulator
@@ -653,6 +659,7 @@ rows = []
 for mode in MODES:
     methods = [("HPA", HPABaseline(), None, False), ("RoundRobin-Static", StaticBaseline(), None, False)]
     methods += [(f"Static-{n}", StaticBaseline(n), None, False) for n in STATIC_UNITS.get(mode, [])]
+    methods += [(HPABaseline(t).name, HPABaseline(t), None, False) for t in HPA_TARGETS.get(mode, [])]
     for algo in ALGOS:
         for seed in SEEDS:
             m = ALGO_CLS[algo].load(os.path.join(OUT_DIR, "models", f"{mode}_{algo}_s{seed}.zip"), device="cpu")
@@ -673,6 +680,7 @@ summary = (results.groupby(["mode", "method"])[["reward", "sla_violation_pct", "
                                                 "cost", "drop_pct", "scaling_actions"]]
            .mean().round(2))
 summary.to_csv(os.path.join(OUT_DIR, "sim_eval_summary.csv"))
+print(summary.to_string())
 summary
 
 # %% [markdown]
@@ -727,7 +735,7 @@ print(equal_cost.to_string(index=False))
 
 # %%
 metadata = dict(
-    version="v0.4-k8s-measured-scaling-cost",
+    version="v0.5-k8s-in-place-resize",
     obs_window_steps=OBS_WINDOW_STEPS,
     train_patterns=TRAIN_PATTERNS, heldout_patterns=HELDOUT_PATTERNS,
     trace_dataset=dict(name="Azure Functions Invocation Trace 2021", license="CC-BY 4.0", url=TRACE_URL,
