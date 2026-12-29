@@ -25,6 +25,7 @@ def fake_db(path, truth, runs=24, seed=0):
         env.reset(seed=100 + i)
         env.mu, env.overhead, env.startup = 3.9, 60.0, 2
         env.units, env.pending = 5, []
+        env.rps[:] = [25.0 * ct.users_at(5.0 * t, "periodic") for t in range(60)]
         rps, p95 = 0.0, None
         hist, target, hold = [], 5, 0
         for t in range(60):
@@ -35,9 +36,8 @@ def fake_db(path, truth, runs=24, seed=0):
             db.execute("INSERT INTO decisions VALUES (?,?,0,?,?,?,?,?)",
                        (f"k8s-{'static5' if static else 'rl'}-periodic-{i:02d}", t, rps, p95, before, pending, target))
             info = env.step_target(target)[4]
-            hist = (hist + [(info["arrivals"] / 5.0, info["p95"])])[-3:]
-            rps = float(np.mean([h[0] for h in hist]))
-            p95 = float(np.average([h[1] for h in hist], weights=[max(h[0], 0.1) for h in hist]))
+            hist = (hist + [(info["arrivals"] / 5.0,)])[-3:]
+            rps, p95 = float(np.mean([h[0] for h in hist])), info["p95"]      # p95_window: already over 15 s
     db.commit()
     db.close()
 
@@ -45,8 +45,10 @@ def fake_db(path, truth, runs=24, seed=0):
 @pytest.fixture(scope="module")
 def recovered(tmp_path_factory):
     out = {}
-    for name, truth in (("effect", dict(after_up=(0.6, 0.3), after_down=(0.5,), p95_noise=0.2, p95_noise_rho=0.5)),
-                        ("none", dict(after_up=(), after_down=(), p95_noise=0.2, p95_noise_rho=0.5))):
+    for name, truth in (("effect", dict(after_up=(0.6, 0.3), after_down=(0.5,), p95_noise=0.2, p95_noise_rho=0.5,
+                                             p95_window=True)),
+                        ("none", dict(after_up=(), after_down=(), p95_noise=0.2, p95_noise_rho=0.5,
+                                           p95_window=True))):
         db = str(tmp_path_factory.mktemp(name) / "d.sqlite")
         fake_db(db, truth)
         runs = ct.load_runs(db)
@@ -67,6 +69,19 @@ def test_recovers_known_effects(recovered):
 def test_finds_nothing_when_there_is_nothing(recovered):
     b = recovered["none"][0]["beta"]
     assert np.abs(b[4:]).max() < 0.25
+
+
+def test_step_load_keeps_the_recorded_level_and_restores_bursts():
+    rec = np.full(60, 10.0)
+    load = ct.step_load("k8s-rl-azure_typical-20261127-000000", rec)
+    win = np.array([load[t - 2:t + 1].mean() for t in range(10, 60)])
+    assert abs(win.mean() - 10.0) < 0.5 and load[10:].max() > 15.0
+
+
+def test_p95_window_lets_one_busy_step_set_the_p95():
+    assert NS["pooled_p95"]([200.0] * 3, [10, 10, 10]) == pytest.approx(200, rel=0.01)
+    mixed = NS["pooled_p95"]([200.0, 200.0, 1000.0], [10, 10, 20])
+    assert 600 < mixed < 1000 and NS["pooled_p95"]([200.0, 200.0, 1000.0], [20, 20, 1]) < mixed
 
 
 def test_closed_loop_runs_for_the_baselines():

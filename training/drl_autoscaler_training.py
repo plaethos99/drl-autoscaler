@@ -219,6 +219,20 @@ def gen_workload(pattern, steps, peak, rng):
 W_SLA, W_COST, W_DROP, W_ACT = 1.0, 0.5, 2.0, 0.02
 
 
+def pooled_p95(p95s, weights):
+    """p95 of all requests of several steps together, from each step's p95 and request count (exponential tails).
+    This is what a histogram over a 15 s window reports: one busy step out of three sets it, the quiet ones don't."""
+    total = sum(weights)
+    lo, hi = min(p95s), max(p95s)
+    for _ in range(25):
+        mid = 0.5 * (lo + hi)
+        if sum(w * 0.05 ** (mid / v) for v, w in zip(p95s, weights)) > 0.05 * total:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+
 class CloudScalingEnv(gym.Env):
     metadata = {"render_modes": []}
 
@@ -255,21 +269,26 @@ class CloudScalingEnv(gym.Env):
     def total_target(self):
         return self.units + len(self.pending)
 
-    def _measured_factor(self):
-        """Real clusters differ from the queueing formula in two ways the agent has to live with (k8s, measured by
-        training/calibrate_transitions.py): p95 is higher for some steps after a pod joins or leaves
-        ("after_up" / "after_down": extra log p95 per step since the change), and it scatters around the model
-        from step to step ("p95_noise": SD of log p95, "p95_noise_rho": correlation with the step before)."""
-        p, extra = self.p, 0.0
+    # Real clusters differ from the queueing formula in ways the agent has to live with (k8s, measured by
+    # training/calibrate_transitions.py). All three are off unless the profile sets them.
+    def _change_factor(self):
+        """p95 is higher for some steps after a pod joins or leaves ("after_up" / "after_down": extra log p95
+        per step since the change)."""
+        extra = 0.0
         for since, key in ((self.since_up, "after_up"), (self.since_down, "after_down")):
-            curve = p.get(key, ())
+            curve = self.p.get(key, ())
             extra += curve[since] if since < len(curve) else 0.0
-        sd = p.get("p95_noise", 0.0)
-        if sd:
-            rho = p.get("p95_noise_rho", 0.0)
-            self.noise = rho * self.noise + math.sqrt(1.0 - rho * rho) * float(self.np_random.normal(0.0, sd))
-            extra += self.noise
         return math.exp(extra)
+
+    def _noise_factor(self):
+        """p95 scatters around the model from step to step ("p95_noise": SD of log p95, "p95_noise_rho":
+        correlation with the step before)."""
+        sd = self.p.get("p95_noise", 0.0)
+        if not sd:
+            return 1.0
+        rho = self.p.get("p95_noise_rho", 0.0)
+        self.noise = rho * self.noise + math.sqrt(1.0 - rho * rho) * float(self.np_random.normal(0.0, sd))
+        return math.exp(self.noise)
 
     # ---------- gym API ----------
     def reset(self, seed=None, options=None):
@@ -386,7 +405,11 @@ class CloudScalingEnv(gym.Env):
         p95 += 1000.0 * self.queue / max(lat_units * self.cpu_mu, 1e-6)      # backlog wait
         if cold_frac >= 0.05:
             p95 = max(p95, self.cold_ms + service_ms + self.overhead)
-        p95 = min(p95 * self._measured_factor(), CLIENT_TIMEOUT_MS)
+        p95 = min(p95 * self._change_factor(), CLIENT_TIMEOUT_MS)
+        self.win = (self.win + [(arrivals / DT, p95, max(arrivals, 1.0))])[-OBS_WINDOW_STEPS:]
+        if p.get("p95_window"):        # the SLA is judged on the p95 that is measured: over the past 15 s
+            p95 = pooled_p95([w[1] for w in self.win], [w[2] for w in self.win])
+        p95 = min(p95 * self._noise_factor(), CLIENT_TIMEOUT_MS)
         cpu = float(min(1.0, served / max(eff_units * self.cpu_mu * DT, 1e-6)))
         # utilisation vs CPU *request* — what HPA actually sees. Pods may burst above their request (up to 3x by
         # default); with request = limit (k8s testbed) it saturates at 100 % ("hpa_util_cap": 1.0).
@@ -407,7 +430,6 @@ class CloudScalingEnv(gym.Env):
         info = dict(t=self.t, rps=rps, units=self.units, pending=len(self.pending), p95=p95,
                     violated=violated, cost=cost, dropped=dropped, arrivals=arrivals,
                     cpu=cpu, delta=delta, pattern=self.pattern)
-        self.win = (self.win + [(arrivals / DT, p95, max(arrivals, 1.0))])[-OBS_WINDOW_STEPS:]
         self.t += 1
         terminated = False
         truncated = self.t >= EPISODE_STEPS
@@ -419,7 +441,8 @@ class CloudScalingEnv(gym.Env):
         # 15 s window: mean request rate, request-weighted p95 (what a histogram over the window yields)
         rps = float(np.mean([w[0] for w in self.win]))
         weights = np.array([w[2] for w in self.win])
-        p95_win = float(np.dot([w[1] for w in self.win], weights) / weights.sum())
+        p95_win = (self.last["p95"] if p.get("p95_window")
+                   else float(np.dot([w[1] for w in self.win], weights) / weights.sum()))
         trend = (rps - self.prev_obs_rps) / cap
         self.prev_obs_rps = rps
         obs = np.array([
