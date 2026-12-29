@@ -3,7 +3,7 @@ name: infra
 
 on:
   push:
-    branches: [main]
+    branches: [main, "infra-*"]
     paths: ["infra/**", "agent/scripts/**", ".github/workflows/infra.yml"]
   pull_request:
     paths: ["infra/**", "agent/scripts/**", ".github/workflows/infra.yml"]
