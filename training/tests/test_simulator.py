@@ -18,7 +18,7 @@ exec(compile(SRC[SRC.index(START):SRC.index(END)], "simulator", "exec"), NS)
 Env, PROFILES = NS["CloudScalingEnv"], NS["PROFILES"]
 
 
-@pytest.mark.parametrize("mode", ["k8s", "vm", "function"])
+@pytest.mark.parametrize("mode", ["k8s", "k8s_resize", "vm", "function"])
 def test_episode_runs_and_observations_are_finite(mode):
     env = Env(mode=mode, continuous=True)
     obs, _ = env.reset(seed=1)
@@ -146,3 +146,12 @@ def test_a_new_pod_costs_latency_and_removing_one_does_not():
     p95 = [env.step_target(n)[4]["p95"] for n in (5, 5, 6, 6, 6, 5, 5)]
     assert p95[3] > 1.4 * p95[1]            # the step in which the sixth pod starts to serve
     assert p95[5] < 1.4 * p95[1]            # the step after removing it
+
+
+def test_resizing_a_running_pod_acts_at_once_and_costs_the_same_per_unit():
+    env = Env(mode="k8s_resize", randomize=False, fixed_pattern="steady")
+    env.reset(seed=0)
+    env.units = 2
+    info = env.step_target(6)[4]
+    assert info["units"] == 6 and info["pending"] == 0
+    assert PROFILES["k8s_resize"]["unit_cost"] == PROFILES["k8s"]["unit_cost"]

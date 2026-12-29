@@ -1,6 +1,7 @@
 """Can any autoscaler beat a fixed allocation of the same cost on the Kubernetes tier? Reference rules, no training.
 
-    python training/headroom.py
+    python training/headroom.py                 # pods (tier k8s)
+    python training/headroom.py k8s_resize      # one pod, CPU resized in place
 
 Plays two rule-based scalers in the simulator: "foresight" knows the future load (the best any autoscaler could hope
 for with this rule), "reactive" sees only the past 15 s, like a real controller. Both ask for enough pods to keep
@@ -23,12 +24,16 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import calibrate_transitions as ct
 
-VARIANTS = {"measured": {}, "warmed": dict(after_up=()), "in-place": dict(after_up=(), startup_steps=(0, 0))}
-LIMITS, HOLDS, EPISODES = (1.6, 2.0, 2.4, 2.8, 3.3, 3.9), (1, 4, 10), 20
+TIER = sys.argv[1] if len(sys.argv) > 1 else "k8s"
+VARIANTS = {"measured": {}}
+if TIER == "k8s":
+    VARIANTS.update({"warmed": dict(after_up=()), "in-place": dict(after_up=(), startup_steps=(0, 0))})
+# load per unit the rules aim for, as a share of what one unit serves within the SLA
+LIMITS, HOLDS, EPISODES = (0.4, 0.5, 0.6, 0.7, 0.85, 1.0), (1, 4, 10), 20
 
 
 def play(ns, profile, pattern, seed, rule):
-    env = ns["CloudScalingEnv"]("k8s", continuous=True, fixed_pattern=pattern)
+    env = ns["CloudScalingEnv"](TIER, continuous=True, fixed_pattern=pattern)
     env.p = {**env.p, **profile}
     env.reset(seed=seed)
     kind, limit, hold = rule
@@ -39,7 +44,7 @@ def play(ns, profile, pattern, seed, rule):
             target = limit
         else:
             load = env.rps[t:t + env.startup + hold].max() if kind == "foresight" else max(seen[-hold:])
-            want = int(np.clip(math.ceil(load / limit), 1, 8))
+            want = int(np.clip(math.ceil(load / (limit * float(np.mean(env.p["mu"])))), 1, 8))
             target = env.total_target + int(np.clip(want - env.total_target, -2, 2))      # same step limit as RL
         _, r, _, _, info = env.step_target(target)
         seen.append(float(np.mean([w[0] for w in env.win])))

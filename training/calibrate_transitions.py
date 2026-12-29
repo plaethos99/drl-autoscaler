@@ -2,6 +2,7 @@
 
     python training/calibrate_transitions.py ~/results/decisions.sqlite            # measure
     python training/calibrate_transitions.py ~/results/decisions.sqlite --check    # + closed-loop check vs AWS
+    python training/calibrate_transitions.py ~/results-resize/decisions.sqlite --tier k8s_resize --mu 5 --fit
 
 calibrate_vm.py fits the latency of a *steady* allocation. This script measures what that leaves out:
 
@@ -33,6 +34,14 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 LAGS = 3                 # steps after a change that get their own effect
 WINDOW = 3               # p95 and req/s are read over 15 s = 3 steps
+# Tier being calibrated, its req/s per unit within the SLA (MU_PER_UNIT) and the base latency; main() sets them.
+CFG = dict(tier="k8s", mu=3.9, overhead=60.0)
+GRIDS = {"k8s": ((2.0, 2.56, 3.2, 4.0), (0.5, 1.0, 1.5), (2.0, 3.0, 4.5, 6.0, 9.0)),          # lat_mu_ratio, k_s, k_q
+         "k8s_resize": ((0.8, 1.0, 1.2, 1.5, 1.9), (0.5, 1.0, 2.0, 3.0), (1.0, 2.0, 3.0, 4.5, 6.0))}
+
+
+def cpu_mu_of(ns) -> float:
+    return CFG["mu"] * ns["PROFILES"][CFG["tier"]]["cpu_mu_ratio"]
 
 
 def load_simulator() -> dict:
@@ -48,8 +57,8 @@ def load_runs(db_path: str) -> dict[str, dict]:
     """run_id -> arrays per step: rps, p95, ready pods, asked-for pods before/after the decision."""
     db = sqlite3.connect(f"file:{os.path.abspath(db_path)}?mode=ro", uri=True)
     rows = db.execute("SELECT run_id, rps, p95_ms, units_before, COALESCE(pending, 0), units_after FROM decisions "
-                      "WHERE run_id LIKE 'k8s-%' AND run_id NOT LIKE '%calibrate%' AND shadow = 0 "
-                      "ORDER BY run_id, step").fetchall()
+                      "WHERE run_id LIKE ? AND run_id NOT LIKE '%calibrate%' AND shadow = 0 "
+                      "ORDER BY run_id, step", (CFG["tier"] + "-%",)).fetchall()
     runs: dict[str, list] = {}
     for r in rows:
         runs.setdefault(r[0], []).append([np.nan if x is None else float(x) for x in r[1:]])
@@ -93,14 +102,14 @@ def step_load(run_id, rps):
     return shape * rps / np.maximum(avg, 1e-6)
 
 
-def replay(ns, rps, ready, profile, seeds=8, mu=3.9, overhead=60.0):
+def replay(ns, rps, ready, profile, seeds=8):
     """Mean log p95 (15 s window) the simulator predicts for a load and a pod count per step."""
-    env = ns["CloudScalingEnv"]("k8s", randomize=False, fixed_pattern="steady")
+    env = ns["CloudScalingEnv"](CFG["tier"], randomize=False, fixed_pattern="steady")
     env.p = {**env.p, **profile}
     steps, out = min(len(rps), ns["EPISODE_STEPS"]), []
     for seed in range(seeds):
         env.reset(seed=seed)
-        env.mu, env.overhead, env.startup = mu, overhead, 0       # ready pods are given, so no start-up here
+        env.mu, env.overhead, env.startup = CFG["mu"], CFG["overhead"], 0       # ready pods are given, so no start-up here
         env.units, env.pending = int(ready[0]), []
         env.rps[:steps] = np.maximum(rps[:steps], 0.05)
         out.append(np.log([env.step_target(int(ready[t]))[4]["p95"] for t in range(steps)]))
@@ -145,10 +154,11 @@ STEADY = dict(after_up=(), after_down=(), p95_noise=0.0, p95_window=True)      #
 def fit_steady(ns, runs, max_p95=5000.0):
     """Latency parameters that best replay the runs (squared error of log p95), by grid search."""
     some = dict(list(runs.items())[::2])                          # every second run is enough and twice as fast
-    cpu_mu, best = 3.9 * ns["PROFILES"]["k8s"]["cpu_mu_ratio"], (math.inf, {})
-    for ratio in (2.0, 2.56, 3.2, 4.0):
-        for ks in (0.5, 1.0, 1.5):
-            for kq in (2.0, 3.0, 4.5, 6.0, 9.0):
+    cpu_mu, best = cpu_mu_of(ns), (math.inf, {})
+    ratios, k_s, k_q = GRIDS[CFG["tier"]]
+    for ratio in ratios:
+        for ks in k_s:
+            for kq in k_q:
                 prof = dict(lat_mu_ratio=ratio, k_service=ks, k_queue=kq)
                 _, y, _, _ = design(ns, some, {**STEADY, **prof}, cpu_mu, max_p95, seeds=2)
                 mse = float(np.mean(y ** 2))
@@ -159,7 +169,7 @@ def fit_steady(ns, runs, max_p95=5000.0):
 
 def measure(ns, runs, max_p95=5000.0, boot=300, seed=0, steady=None):
     base = {**STEADY, **(steady or {})}
-    cpu_mu = 3.9 * ns["PROFILES"]["k8s"]["cpu_mu_ratio"]
+    cpu_mu = cpu_mu_of(ns)
     X, y, g, s = design(ns, runs, base, cpu_mu, max_p95)
     beta = np.linalg.lstsq(X, y, rcond=None)[0]
     rng, ids, reps = np.random.default_rng(seed), np.unique(g), []
@@ -187,7 +197,7 @@ def to_profile(m) -> dict:
 def refine(ns, runs, prof, steady=None, rounds=5, max_p95=5000.0):
     """The regression is linear, a 15 s p95 is not (one slow step sets it), so it overstates short effects. Replay
     with the effects switched on and move them until the regression finds nothing left."""
-    prof, cpu_mu = dict(prof), 3.9 * ns["PROFILES"]["k8s"]["cpu_mu_ratio"]
+    prof, cpu_mu = dict(prof), cpu_mu_of(ns)
     for _ in range(rounds if prof["after_up"] or prof["after_down"] else 0):
         now = {k: prof[k] for k in ("after_up", "after_down")}
         X, y, _, _ = design(ns, runs, {**STEADY, **(steady or {}), **now}, cpu_mu, max_p95, seeds=4)
@@ -201,7 +211,7 @@ def closed_loop(ns, profile, scenario, method, peak_rps, seeds=30, model=None):
     """Mean SLA violations % and mean ready pods of one method on an AWS scenario, in the simulator."""
     viol, units = [], []
     for seed in range(seeds):
-        env = ns["CloudScalingEnv"]("k8s", continuous=True, fixed_pattern="steady")
+        env = ns["CloudScalingEnv"](CFG["tier"], continuous=True, fixed_pattern="steady")
         env.p = {**env.p, **profile}
         env.reset(seed=seed)
         lo, hi = env.p["startup_steps"]                           # reset() drew it from the same profile
@@ -261,8 +271,12 @@ def main(argv=None):
     ap.add_argument("db")
     ap.add_argument("--check", action="store_true", help="closed-loop simulation of the AWS runs")
     ap.add_argument("--peak-rps", type=float, default=31 / 1.25, help="31 Locust users, ~1 request per 1.25 s")
+    ap.add_argument("--tier", default=CFG["tier"], choices=sorted(GRIDS))
+    ap.add_argument("--mu", type=float, default=CFG["mu"], help="req/s per unit within the SLA (MU_PER_UNIT)")
+    ap.add_argument("--overhead", type=float, default=CFG["overhead"], help="base latency, ms (calibrate_vm.py)")
     ap.add_argument("--fit", action="store_true", help="also refit the steady latency parameters (about a minute)")
     a = ap.parse_args(argv)
+    CFG.update(tier=a.tier, mu=a.mu, overhead=a.overhead)
     ns, runs = load_simulator(), load_runs(a.db)
     print(f"{len(runs)} runs, {sum(len(r['spec']) for r in runs.values())} steps")
 
@@ -273,13 +287,13 @@ def main(argv=None):
               f"10-90 % {np.percentile(st, 10):.0f}-{np.percentile(st, 90):.0f}, n={len(st)})")
     steady = {}
     if a.fit:
-        _, y, _, _ = design(ns, runs, STEADY, 3.9 * ns["PROFILES"]["k8s"]["cpu_mu_ratio"], 5000.0)
+        _, y, _, _ = design(ns, runs, STEADY, cpu_mu_of(ns), 5000.0)
         steady, rmse = fit_steady(ns, runs)
         print(f"steady latency model: RMSE(log) {math.sqrt(np.mean(y ** 2)):.2f} now, {rmse:.2f} with {steady}")
     m = measure(ns, runs, steady=steady)
     print(f"extra log p95 vs the steady model, {m['n']} steps (95 % interval over runs):")
     names = ["constant", "utilisation", "load rising /10 rps", "load falling /10 rps"] + [
-        f"pod {w} {j * 5}-{j * 5 + 5} s ago" for w in ("joined", "left") for j in range(LAGS)]
+        f"{w} {j * 5}-{j * 5 + 5} s ago" for w in ("units added", "removed") for j in range(LAGS)]
     for i, name in enumerate(names):
         print(f"  {name:22s} {m['beta'][i]:+.2f}  [{m['lo'][i]:+.2f}, {m['hi'][i]:+.2f}]"
               + (f"   p95 x{math.exp(m['beta'][i]):.2f}" if i >= 4 else ""))
@@ -288,7 +302,7 @@ def main(argv=None):
     if st:
         new["startup_steps"] = (int(np.percentile(st, 10)), int(np.percentile(st, 90)))
     print("profile:", new)
-    if a.check:
+    if a.check and a.tier == "k8s":
         check(ns, new, a.peak_rps)
 
 

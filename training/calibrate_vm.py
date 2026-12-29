@@ -15,6 +15,7 @@ two latency models with the same p95 formula the simulator uses,
 * "random"    (k8s only: kube-proxy sends each connection to a random pod): `units` separate M/M/1 queues,
                                                                        each with rate mu and 1/units of the traffic
 
+k8s_resize tier (one pod, CPU resized in place): "shared", like the VM tier.
 k8s tier: units = *ready* pods (pods still starting serve nothing), and the run ids start with "k8s-".
 
 Each model's parameters (mu, overhead, k_s, k_q) are fitted by grid search on log(p95). Steps that are
@@ -105,7 +106,7 @@ def mu_per_run(run, rps, units, p95, params, model="shared"):
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("db")
-    ap.add_argument("--tier", default="vm", choices=["vm", "k8s"])
+    ap.add_argument("--tier", default="vm", choices=["vm", "k8s", "k8s_resize"])
     ap.add_argument("--steady", action="store_true",
                     help="only steps with an unchanged allocation and no leftover backlog over the past 15 s")
     ap.add_argument("--cpus-per-unit", type=float, default=0.05)
