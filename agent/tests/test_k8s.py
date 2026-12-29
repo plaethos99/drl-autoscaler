@@ -256,9 +256,11 @@ def test_random_policy_stays_in_range_and_moves_both_ways():
     assert min(moves) == -2 and max(moves) == 2 and 0.2 < sum(d != 0 for d in moves) / 300 < 0.5
 
 
-def test_resize_tier_costs_the_same_per_unit_as_pods_and_needs_a_model(monkeypatch):
+def test_resize_tier_costs_the_same_per_unit_as_pods_and_has_its_own_model(monkeypatch):
     from autoscaler.config import Settings
     monkeypatch.delenv("MODEL_RELEASE", raising=False)
     assert TIERS["k8s_resize"] == TIERS["k8s"]
+    assert Settings(tier="k8s_resize").release == "model-v0.5"
+    assert Settings(tier="k8s").release == "model-v0.3"
     with pytest.raises(ValueError):
-        Settings(tier="k8s_resize").release
+        Settings(tier="unknown").release

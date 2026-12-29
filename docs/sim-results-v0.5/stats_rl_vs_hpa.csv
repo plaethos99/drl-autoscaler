@@ -1,0 +1,11 @@
+mode,pattern,rl,rl_mean,hpa_mean,U,p_value
+k8s_resize,steady,PPO,1.5167,4.5833,564.0,0.0011
+k8s_resize,periodic,PPO,3.3667,8.9167,428.5,0.0
+k8s_resize,ramp,PPO,1.6833,9.5,298.0,0.0
+k8s_resize,spike,PPO,5.0167,20.3333,26.0,0.0
+k8s_resize,paper5min,PPO,3.8667,14.5833,91.0,0.0
+k8s_resize,azure_trace,PPO,5.8833,13.5833,464.5,0.0001
+k8s_resize,double_spike,PPO,9.3167,25.4167,55.0,0.0
+k8s_resize,sawtooth,PPO,2.0,6.9167,336.0,0.0
+k8s_resize,noisy_trace,PPO,1.6833,9.1667,210.0,0.0
+k8s_resize,azure_trace_test,PPO,6.1,18.0,256.5,0.0

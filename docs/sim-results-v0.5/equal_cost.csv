@@ -1,0 +1,12 @@
+mode,pattern,rl_units,rl_sla,static_same_cost_sla,scaling_gain_pct,rl_reward,static_same_cost_reward,best_static,best_static_reward,scaling_actions
+k8s_resize,steady,5.78,1.42,2.43,41.7,-22.91,-23.75,Static-5,-22.33,4.5
+k8s_resize,periodic,5.96,3.08,12.74,75.79,-25.08,-39.3,Static-7,-28.31,12.7
+k8s_resize,ramp,5.67,1.58,5.24,69.81,-22.59,-26.91,Static-6,-24.96,7.3
+k8s_resize,spike,4.95,4.42,11.35,61.1,-24.86,-37.49,Static-7,-27.23,7.85
+k8s_resize,paper5min,5.53,4.08,19.11,78.63,-25.18,-51.33,Static-7,-27.6,13.15
+k8s_resize,azure_trace,5.21,5.0,7.91,36.79,-24.85,-29.59,Static-6,-26.16,16.6
+k8s_resize,double_spike,5.17,7.75,13.91,44.28,-30.84,-40.71,Static-7,-27.43,12.4
+k8s_resize,sawtooth,5.61,1.67,3.75,55.54,-22.63,-24.29,Static-6,-24.11,15.1
+k8s_resize,noisy_trace,5.59,1.5,3.68,59.21,-22.26,-24.95,Static-6,-23.93,6.8
+k8s_resize,azure_trace_test,5.01,4.75,5.78,17.87,-24.95,-24.93,Static-6,-24.16,17.8
+k8s_resize,ALL,5.45,3.52,9.14,61.42,-24.62,-33.19,Static-7,-27.29,11.42

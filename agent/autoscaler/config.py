@@ -27,7 +27,7 @@ TIERS = {
 
 
 # Released model per tier (GitHub Release tag). MODEL_RELEASE overrides it for every tier.
-DEFAULT_RELEASE = {"vm": "model-v0.2", "k8s": "model-v0.3"}
+DEFAULT_RELEASE = {"vm": "model-v0.2", "k8s": "model-v0.3", "k8s_resize": "model-v0.5"}
 
 
 def _env(name: str, default: str) -> str:

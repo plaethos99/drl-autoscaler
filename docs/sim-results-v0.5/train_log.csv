@@ -1,0 +1,16 @@
+mode,algo,seed,device,minutes,path
+k8s_resize,DDPG,0,cpu,17.87,/kaggle/working/outputs/models/k8s_resize_DDPG_s0.zip
+k8s_resize,DDPG,1,cpu,17.83,/kaggle/working/outputs/models/k8s_resize_DDPG_s1.zip
+k8s_resize,DDPG,2,cpu,17.86,/kaggle/working/outputs/models/k8s_resize_DDPG_s2.zip
+k8s_resize,DDPG,3,cpu,17.87,/kaggle/working/outputs/models/k8s_resize_DDPG_s3.zip
+k8s_resize,DDPG,4,cpu,16.76,/kaggle/working/outputs/models/k8s_resize_DDPG_s4.zip
+k8s_resize,DQN,0,cpu,9.49,/kaggle/working/outputs/models/k8s_resize_DQN_s0.zip
+k8s_resize,DQN,1,cpu,9.49,/kaggle/working/outputs/models/k8s_resize_DQN_s1.zip
+k8s_resize,DQN,2,cpu,9.54,/kaggle/working/outputs/models/k8s_resize_DQN_s2.zip
+k8s_resize,DQN,3,cpu,9.42,/kaggle/working/outputs/models/k8s_resize_DQN_s3.zip
+k8s_resize,DQN,4,cpu,9.35,/kaggle/working/outputs/models/k8s_resize_DQN_s4.zip
+k8s_resize,PPO,0,cpu,3.89,/kaggle/working/outputs/models/k8s_resize_PPO_s0.zip
+k8s_resize,PPO,1,cpu,3.78,/kaggle/working/outputs/models/k8s_resize_PPO_s1.zip
+k8s_resize,PPO,2,cpu,3.65,/kaggle/working/outputs/models/k8s_resize_PPO_s2.zip
+k8s_resize,PPO,3,cpu,3.16,/kaggle/working/outputs/models/k8s_resize_PPO_s3.zip
+k8s_resize,PPO,4,cpu,2.83,/kaggle/working/outputs/models/k8s_resize_PPO_s4.zip
