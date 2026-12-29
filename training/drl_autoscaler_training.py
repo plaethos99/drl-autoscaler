@@ -255,6 +255,22 @@ class CloudScalingEnv(gym.Env):
     def total_target(self):
         return self.units + len(self.pending)
 
+    def _measured_factor(self):
+        """Real clusters differ from the queueing formula in two ways the agent has to live with (k8s, measured by
+        training/calibrate_transitions.py): p95 is higher for some steps after a pod joins or leaves
+        ("after_up" / "after_down": extra log p95 per step since the change), and it scatters around the model
+        from step to step ("p95_noise": SD of log p95, "p95_noise_rho": correlation with the step before)."""
+        p, extra = self.p, 0.0
+        for since, key in ((self.since_up, "after_up"), (self.since_down, "after_down")):
+            curve = p.get(key, ())
+            extra += curve[since] if since < len(curve) else 0.0
+        sd = p.get("p95_noise", 0.0)
+        if sd:
+            rho = p.get("p95_noise_rho", 0.0)
+            self.noise = rho * self.noise + math.sqrt(1.0 - rho * rho) * float(self.np_random.normal(0.0, sd))
+            extra += self.noise
+        return math.exp(extra)
+
     # ---------- gym API ----------
     def reset(self, seed=None, options=None):
         super().reset(seed=seed)
@@ -276,6 +292,8 @@ class CloudScalingEnv(gym.Env):
         self.queue = 0.0
         self.ondemand = 0.0         # function mode: warm on-demand instances
         self.ondemand_age = 0
+        self.since_up = self.since_down = 10 ** 6     # steps since a unit became ready / was removed
+        self.noise = 0.0
         self.last = dict(cpu=0.3, mem=0.3, p95=self.overhead, cold_frac=0.0, cpu_demand=0.3)
         self.cpu_hist = []          # cpu_demand per step (the HPA baseline may see it averaged and late)
         # What the agent sees is what the real controller sees: request rate and p95 of the *past*
@@ -296,6 +314,7 @@ class CloudScalingEnv(gym.Env):
         target = int(np.clip(target, p["min_units"], p["max_units"]))
         delta = target - self.total_target
         # units started earlier that are now ready
+        ready_before = self.units
         self.pending = [c - 1 for c in self.pending]
         self.units += sum(1 for c in self.pending if c <= 0)
         self.pending = [c for c in self.pending if c > 0]
@@ -309,6 +328,8 @@ class CloudScalingEnv(gym.Env):
             while remove and self.pending:
                 self.pending.pop(); remove -= 1
             self.units = max(p["min_units"], self.units - remove)
+        self.since_up = 0 if self.units > ready_before else self.since_up + 1
+        self.since_down = 0 if self.units < ready_before else self.since_down + 1
 
         # ---- traffic for this step ----
         rps = float(self.rps[self.t])
@@ -365,7 +386,7 @@ class CloudScalingEnv(gym.Env):
         p95 += 1000.0 * self.queue / max(lat_units * self.cpu_mu, 1e-6)      # backlog wait
         if cold_frac >= 0.05:
             p95 = max(p95, self.cold_ms + service_ms + self.overhead)
-        p95 = min(p95, CLIENT_TIMEOUT_MS)
+        p95 = min(p95 * self._measured_factor(), CLIENT_TIMEOUT_MS)
         cpu = float(min(1.0, served / max(eff_units * self.cpu_mu * DT, 1e-6)))
         # utilisation vs CPU *request* — what HPA actually sees. Pods may burst above their request (up to 3x by
         # default); with request = limit (k8s testbed) it saturates at 100 % ("hpa_util_cap": 1.0).
