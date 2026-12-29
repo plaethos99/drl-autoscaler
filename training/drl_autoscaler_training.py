@@ -270,7 +270,7 @@ class CloudScalingEnv(gym.Env):
         return self.units + len(self.pending)
 
     # Real clusters differ from the queueing formula in ways the agent has to live with (k8s, measured by
-    # training/calibrate_transitions.py). All three are off unless the profile sets them.
+    # training/calibrate_transitions.py). All are off unless the profile sets them.
     def _change_factor(self):
         """p95 is higher for some steps after a pod joins or leaves ("after_up" / "after_down": extra log p95
         per step since the change)."""
@@ -279,6 +279,17 @@ class CloudScalingEnv(gym.Env):
             curve = self.p.get(key, ())
             extra += curve[since] if since < len(curve) else 0.0
         return math.exp(extra)
+
+    def _load_factor(self):
+        """What the queueing formula misses about the load, as measured on replayed runs ("p95_corr": constant,
+        x utilisation, x rising load, x falling load; log p95, load change per step in 10 req/s, 15 s averages)."""
+        self.rate_win = (self.rate_win + [float(np.mean([w[0] for w in self.win]))])[-OBS_WINDOW_STEPS - 1:]
+        corr = self.p.get("p95_corr")
+        if not corr:
+            return 1.0
+        slope = (self.rate_win[-1] - self.rate_win[0]) / OBS_WINDOW_STEPS / 10.0
+        util = min(1.0, self.rate_win[-1] / (max(self.units, 1) * self.cpu_mu))
+        return math.exp(corr[0] + corr[1] * util + corr[2] * max(slope, 0.0) + corr[3] * max(-slope, 0.0))
 
     def _noise_factor(self):
         """p95 scatters around the model from step to step ("p95_noise": SD of log p95, "p95_noise_rho":
@@ -318,6 +329,7 @@ class CloudScalingEnv(gym.Env):
         # What the agent sees is what the real controller sees: request rate and p95 of the *past*
         # OBS_WINDOW_STEPS steps (Prometheus window), never the rate of the step about to happen.
         self.win = [(float(self.rps[0]), float(self.overhead), 1.0)] * OBS_WINDOW_STEPS
+        self.rate_win = [float(self.rps[0])] * (OBS_WINDOW_STEPS + 1)
         self.prev_obs_rps = float(self.rps[0])
         return self._obs(), {}
 
@@ -409,7 +421,7 @@ class CloudScalingEnv(gym.Env):
         self.win = (self.win + [(arrivals / DT, p95, max(arrivals, 1.0))])[-OBS_WINDOW_STEPS:]
         if p.get("p95_window"):        # the SLA is judged on the p95 that is measured: over the past 15 s
             p95 = pooled_p95([w[1] for w in self.win], [w[2] for w in self.win])
-        p95 = min(p95 * self._noise_factor(), CLIENT_TIMEOUT_MS)
+        p95 = min(p95 * self._load_factor() * self._noise_factor(), CLIENT_TIMEOUT_MS)
         cpu = float(min(1.0, served / max(eff_units * self.cpu_mu * DT, 1e-6)))
         # utilisation vs CPU *request* — what HPA actually sees. Pods may burst above their request (up to 3x by
         # default); with request = limit (k8s testbed) it saturates at 100 % ("hpa_util_cap": 1.0).
@@ -463,7 +475,8 @@ class CloudScalingEnv(gym.Env):
 #
 # * **HPA-like**: `desired = ceil(units × cpu / 0.70)`, 10 % tolerance, 30 s scale-down
 #   stabilisation (6 steps) — the shortened settings used in the 5-minute tests.
-# * **Static (Round Robin)**: fixed allocation (half of max), load spread evenly.
+# * **Static (Round Robin)**: fixed allocation (half of max), load spread evenly; plus fixed 5, 6, 7 and 8 units,
+#   the equal-cost check for RL.
 
 # %%
 class HPABaseline:
@@ -490,11 +503,18 @@ class HPABaseline:
 
 
 class StaticBaseline:
-    name = "RoundRobin-Static"
+    def __init__(self, units=None):
+        self.units = units
+        self.name = f"Static-{units}" if units else "RoundRobin-Static"
     def reset(self):
         pass
     def act(self, env):
-        return max(env.p["min_units"], env.p["max_units"] // 2)
+        return self.units or max(env.p["min_units"], env.p["max_units"] // 2)
+
+
+# Fixed allocations around what RL uses: on AWS a fixed 6 pods beat model-v0.3 at the same cost, so "better than
+# HPA and static 4" is not enough. Section 8b compares RL with the fixed allocation of the same average size.
+STATIC_UNITS = {"k8s": [5, 6, 7, 8], "vm": [5, 6, 7, 8]}
 
 # %% [markdown]
 # ## 5. Quick sanity checks of the simulator
@@ -531,7 +551,7 @@ def summarize(df):
 
 
 for mode in MODES:
-    for pol in (HPABaseline(), StaticBaseline()):
+    for pol in [HPABaseline(), StaticBaseline()] + [StaticBaseline(n) for n in STATIC_UNITS.get(mode, [])]:
         env = CloudScalingEnv(mode, fixed_pattern="paper5min")
         _, df = run_episode(env, policy=pol, seed=123)
         s = summarize(df)
@@ -632,6 +652,7 @@ EVAL_PATTERNS = TRAIN_PATTERNS + HELDOUT_PATTERNS
 rows = []
 for mode in MODES:
     methods = [("HPA", HPABaseline(), None, False), ("RoundRobin-Static", StaticBaseline(), None, False)]
+    methods += [(f"Static-{n}", StaticBaseline(n), None, False) for n in STATIC_UNITS.get(mode, [])]
     for algo in ALGOS:
         for seed in SEEDS:
             m = ALGO_CLS[algo].load(os.path.join(OUT_DIR, "models", f"{mode}_{algo}_s{seed}.zip"), device="cpu")
@@ -672,6 +693,39 @@ for mode in MODES:
     best[mode] = dict(algo=algo, seed=seed, mean_eval_reward=float(by_seed.iloc[0]))
     print(f"{mode}: best = {algo} (seed {seed})  algo ranking: {by_algo.round(2).to_dict()}")
 
+# %% [markdown]
+# ### 8b. Equal-cost check: does scaling pay, or only the number of units?
+# The released model against the fixed allocation with the same average number of units (interpolated between the
+# two neighbouring sizes). `scaling_gain_pct` > 0: RL has fewer SLA violations than that fixed allocation.
+
+# %%
+rows = []
+for mode in MODES:
+    sizes = {max(PROFILES[mode]["min_units"], PROFILES[mode]["max_units"] // 2): "RoundRobin-Static",
+             **{n: f"Static-{n}" for n in STATIC_UNITS.get(mode, [])}}
+    res = results[results["mode"] == mode]
+    rl = res[(res["method"] == best[mode]["algo"]) & (res["train_seed"] == best[mode]["seed"])]
+    for pattern in EVAL_PATTERNS + ["ALL"]:
+        sel = (lambda d: d if pattern == "ALL" else d[d["pattern"] == pattern])
+        r, xs = sel(rl), sorted(sizes)
+        # cost / unit cost / steps = units paid for, including the ones still starting
+        paid = float(r["cost"].mean()) / PROFILES[mode]["unit_cost"] / EPISODE_STEPS
+        curve = {m: [float(sel(res[res["method"] == sizes[x]])[m].mean()) for x in xs]
+                 for m in ("sla_violation_pct", "reward")}
+        same = {m: float(np.interp(paid, xs, ys)) for m, ys in curve.items()}
+        rows.append(dict(mode=mode, pattern=pattern, rl_units=paid, rl_sla=float(r["sla_violation_pct"].mean()),
+                         static_same_cost_sla=same["sla_violation_pct"],
+                         scaling_gain_pct=100.0 * (1.0 - float(r["sla_violation_pct"].mean())
+                                                   / max(same["sla_violation_pct"], 1e-9)),
+                         rl_reward=float(r["reward"].mean()), static_same_cost_reward=same["reward"],
+                         best_static=sizes[xs[int(np.argmax(curve["reward"]))]],
+                         best_static_reward=max(curve["reward"]),
+                         scaling_actions=float(r["scaling_actions"].mean())))
+equal_cost = pd.DataFrame(rows).round(2)
+equal_cost.to_csv(os.path.join(OUT_DIR, "equal_cost.csv"), index=False)
+print(equal_cost.to_string(index=False))
+
+# %%
 metadata = dict(
     version="v0.3-k8s-calibrated-aws-k3s",
     obs_window_steps=OBS_WINDOW_STEPS,
@@ -701,7 +755,8 @@ from stable_baselines3.common.results_plotter import load_results, ts2xy
 
 FIG = os.path.join(OUT_DIR, "figures")
 os.makedirs(FIG, exist_ok=True)
-COLORS = {"PPO": "#2a6fdb", "DQN": "#e08a1e", "DDPG": "#7a4cc2", "HPA": "#d64545", "RoundRobin-Static": "#6b7280"}
+COLORS = {"PPO": "#2a6fdb", "DQN": "#e08a1e", "DDPG": "#7a4cc2", "HPA": "#d64545", "RoundRobin-Static": "#6b7280",
+          "Static-6": "#0f766e"}
 
 # 9a. learning curves (mean ± std over seeds)
 for mode in MODES:

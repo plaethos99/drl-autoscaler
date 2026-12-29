@@ -138,7 +138,7 @@ def design(ns, runs, profile, cpu_mu, max_p95, seeds=8):
     return np.array(X), np.array(y), np.array(group), np.array(step)
 
 
-STEADY = dict(after_up=(), after_down=(), p95_noise=0.0, p95_window=True)      # the steady-state model only
+STEADY = dict(after_up=(), after_down=(), p95_corr=None, p95_noise=0.0, p95_window=True)      # the steady-state model only
 
 
 def fit_steady(ns, runs, max_p95=5000.0):
@@ -174,12 +174,13 @@ def measure(ns, runs, max_p95=5000.0, boot=300, seed=0, steady=None):
 
 
 def to_profile(m) -> dict:
-    """Profile entries; effects are kept only up to the last lag whose interval is above zero."""
+    """Profile entries; pod-change effects are kept only up to the last lag whose interval is above zero."""
     out = {}
     for name, start in (("after_up", 4), ("after_down", 4 + LAGS)):
         idx = range(start, start + LAGS)
         last = max((j + 1 for j, i in enumerate(idx) if m["lo"][i] > 0), default=0)
         out[name] = tuple(round(max(0.0, float(m["beta"][i])), 2) for i in list(idx)[:last])
+    out["p95_corr"] = tuple(round(float(b), 2) for b in m["beta"][:4])
     return {**out, "p95_noise": round(m["sd"], 2), "p95_noise_rho": round(max(0.0, m["rho"]), 2)}
 
 
@@ -188,7 +189,7 @@ def refine(ns, runs, prof, steady=None, rounds=5, max_p95=5000.0):
     with the effects switched on and move them until the regression finds nothing left."""
     prof, cpu_mu = dict(prof), 3.9 * ns["PROFILES"]["k8s"]["cpu_mu_ratio"]
     for _ in range(rounds if prof["after_up"] or prof["after_down"] else 0):
-        now = {k: prof[k] for k in ("after_up", "after_down")}
+        now = {k: prof[k] for k in ("after_up", "after_down", "p95_corr")}
         X, y, _, _ = design(ns, runs, {**STEADY, **(steady or {}), **now}, cpu_mu, max_p95, seeds=4)
         beta = np.linalg.lstsq(X, y, rcond=None)[0]
         for key, start in (("after_up", 4), ("after_down", 4 + LAGS)):
