@@ -94,9 +94,9 @@ PROFILES = {
                 p95_window=True, after_up=(0.74,), after_down=(), p95_noise=0.65, p95_noise_rho=0.72),
     # Same cluster, but ONE classifier pod whose CPU is resized while it runs (in-place pod resize, stable since
     # Kubernetes 1.35): 1..8 units = 0.1..0.8 vCPU, active 0.11 s after the decision (AWS, 2026-12-29).
-    "k8s_resize": dict(min_units=1, max_units=8, mu=(4.5, 5.5), overhead_ms=(45.0, 75.0),
+    "k8s_resize": dict(min_units=1, max_units=8, mu=(6.8, 7.6), overhead_ms=(45.0, 75.0),
                        startup_steps=(0, 0), unit_cost=1.0, cold_ms=(0.0, 0.0), max_queue_s=10.0,
-                       latency="shared", lat_mu_ratio=1.0, cpu_mu_ratio=1.4, k_service=2.0, k_queue=3.0,
+                       latency="shared", lat_mu_ratio=1.03, cpu_mu_ratio=1.03, k_service=0.0, k_queue=2.0,
                        hpa_util_cap=1.0, p95_window=True),
     # unit = a slice of one container's cgroup CPU quota (AWS testbed: 0.05 vCPU, 1..8 units); changes apply
     # instantly. Calibrated on AWS (training/calibrate_vm.py, 584 steps, 10 runs): ONE server whose speed

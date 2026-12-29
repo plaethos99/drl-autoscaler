@@ -37,7 +37,7 @@ WINDOW = 3               # p95 and req/s are read over 15 s = 3 steps
 # Tier being calibrated, its req/s per unit within the SLA (MU_PER_UNIT) and the base latency; main() sets them.
 CFG = dict(tier="k8s", mu=3.9, overhead=60.0)
 GRIDS = {"k8s": ((2.0, 2.56, 3.2, 4.0), (0.5, 1.0, 1.5), (2.0, 3.0, 4.5, 6.0, 9.0)),          # lat_mu_ratio, k_s, k_q
-         "k8s_resize": ((0.8, 1.0, 1.2, 1.5, 1.9), (0.5, 1.0, 2.0, 3.0), (1.0, 2.0, 3.0, 4.5, 6.0))}
+         "k8s_resize": ((1.03, 1.08, 1.15, 1.3, 1.6), (0.0, 0.25, 0.5, 1.0), (1.0, 2.0, 3.0, 4.5, 6.0))}
 
 
 def cpu_mu_of(ns) -> float:
@@ -153,7 +153,8 @@ STEADY = dict(after_up=(), after_down=(), p95_noise=0.0, p95_window=True)      #
 
 def fit_steady(ns, runs, max_p95=5000.0):
     """Latency parameters that best replay the runs (squared error of log p95), by grid search."""
-    some = dict(list(runs.items())[::2])                          # every second run is enough and twice as fast
+    # with many runs, every second one is enough and twice as fast
+    some = dict(list(runs.items())[::2 if len(runs) > 10 else 1])
     cpu_mu, best = cpu_mu_of(ns), (math.inf, {})
     ratios, k_s, k_q = GRIDS[CFG["tier"]]
     for ratio in ratios:
