@@ -1,0 +1,7 @@
+run_id,policy,shadow,steps,sla_violation_pct,mean_p95_ms,max_p95_ms,avg_units,cost,scaling_actions,failed_reads
+k8s_resize-calibrate-ramp-20261229-103035,static,0,60,0.0,105.2,272.0,4.0,240.0,0,0
+k8s_resize-random-paper5min-20261229-103608,random,0,60,38.33,900.6,4850.5,4.02,241.0,26,0
+k8s_resize-static4-azure_typical-20261229-104142,static,0,60,56.67,605.1,1490.9,4.0,240.0,0,0
+k8s_resize-random-azure_typical-20261229-104715,random,0,60,45.0,581.7,2697.8,5.53,332.0,17,0
+k8s_resize-static5-paper5min-20261229-105248,static,0,60,21.67,285.3,1300.0,5.0,300.0,0,0
+k8s_resize-threshold-paper5min-20261229-105821,threshold,0,60,11.67,225.0,1450.0,5.08,305.0,12,0
