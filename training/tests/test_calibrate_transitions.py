@@ -85,8 +85,8 @@ def test_p95_window_lets_one_busy_step_set_the_p95():
 
 
 def test_closed_loop_runs_for_the_baselines():
-    viol6, u6 = ct.closed_loop(NS, {}, "paper5min", "static6", 24.8, seeds=5)
-    viol4, u4 = ct.closed_loop(NS, {}, "paper5min", "static4", 24.8, seeds=5)
+    viol6, u6 = ct.closed_loop(NS, ct.OLD, "paper5min", "static6", 24.8, seeds=5)
+    viol4, u4 = ct.closed_loop(NS, ct.OLD, "paper5min", "static4", 24.8, seeds=5)
     assert u6 == 6 and u4 == 4 and viol6 < viol4
-    viol_hpa, u_hpa = ct.closed_loop(NS, {}, "paper5min", "hpa70", 24.8, seeds=5)
+    viol_hpa, u_hpa = ct.closed_loop(NS, ct.OLD, "paper5min", "hpa70", 24.8, seeds=5)
     assert viol_hpa > viol4 and 1 <= u_hpa < 4

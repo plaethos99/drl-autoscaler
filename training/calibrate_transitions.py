@@ -16,7 +16,7 @@ calibrate_vm.py fits the latency of a *steady* allocation. This script measures 
 4. the scatter that remains (SD of log p95 and its correlation from step to step).
 
 It prints these as profile entries for drl_autoscaler_training.py. --check then plays the two AWS scenarios in the
-simulator with the current and with the measured profile, for every method that ran on AWS, next to the AWS result.
+simulator without and with the measured effects, for every method that ran on AWS, next to the AWS result.
 Uses only the simulator part of the training script (numpy, gymnasium); --check also loads the released RL model.
 """
 from __future__ import annotations
@@ -138,7 +138,8 @@ def design(ns, runs, profile, cpu_mu, max_p95, seeds=8):
     return np.array(X), np.array(y), np.array(group), np.array(step)
 
 
-STEADY = dict(after_up=(), after_down=(), p95_corr=None, p95_noise=0.0, p95_window=True)      # the steady-state model only
+OLD = dict(p95_window=False, after_up=(), after_down=(), p95_noise=0.0)         # the simulator of model-v0.3
+STEADY = dict(after_up=(), after_down=(), p95_noise=0.0, p95_window=True)      # the steady-state model only
 
 
 def fit_steady(ns, runs, max_p95=5000.0):
@@ -180,7 +181,6 @@ def to_profile(m) -> dict:
         idx = range(start, start + LAGS)
         last = max((j + 1 for j, i in enumerate(idx) if m["lo"][i] > 0), default=0)
         out[name] = tuple(round(max(0.0, float(m["beta"][i])), 2) for i in list(idx)[:last])
-    out["p95_corr"] = tuple(round(float(b), 2) for b in m["beta"][:4])
     return {**out, "p95_noise": round(m["sd"], 2), "p95_noise_rho": round(max(0.0, m["rho"]), 2)}
 
 
@@ -189,7 +189,7 @@ def refine(ns, runs, prof, steady=None, rounds=5, max_p95=5000.0):
     with the effects switched on and move them until the regression finds nothing left."""
     prof, cpu_mu = dict(prof), 3.9 * ns["PROFILES"]["k8s"]["cpu_mu_ratio"]
     for _ in range(rounds if prof["after_up"] or prof["after_down"] else 0):
-        now = {k: prof[k] for k in ("after_up", "after_down", "p95_corr")}
+        now = {k: prof[k] for k in ("after_up", "after_down")}
         X, y, _, _ = design(ns, runs, {**STEADY, **(steady or {}), **now}, cpu_mu, max_p95, seeds=4)
         beta = np.linalg.lstsq(X, y, rcond=None)[0]
         for key, start in (("after_up", 4), ("after_down", 4 + LAGS)):
@@ -243,23 +243,23 @@ def check(ns, new, peak_rps, seeds=30):
                              os.path.expanduser("~/.cache/drl-autoscaler"))
     except Exception as exc:                                      # no torch / no internet: baselines only
         print("RL model not available, checking the baselines only:", exc)
-    print("\nSLA violations % (avg pods)   AWS          simulator now   simulator measured")
+    print("\nSLA violations % (avg pods)   AWS          steady model    with measured effects")
     err = [[], []]
     for (scen, method), (viol, pods) in AWS.items():
         if method == "rl" and model is None:
             continue
-        cells = [closed_loop(ns, prof, scen, method, peak_rps, seeds, model) for prof in ({}, new)]
+        cells = [closed_loop(ns, prof, scen, method, peak_rps, seeds, model) for prof in (OLD, new)]
         for e, c in zip(err, cells):
             e.append(abs(c[0] - viol))
         print(f"{scen:14s} {method:8s}   {viol:5.1f} ({pods:.1f})   "
               + "   ".join(f"{v:5.1f} ({u:.1f})   " for v, u in cells))
-    print(f"mean absolute error of the violations: now {np.mean(err[0]):.1f}, measured {np.mean(err[1]):.1f} points")
+    print(f"mean absolute error of the violations: steady model {np.mean(err[0]):.1f}, with measured effects {np.mean(err[1]):.1f} points")
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("db")
-    ap.add_argument("--check", action="store_true", help="closed-loop simulation of the AWS runs, old vs new profile")
+    ap.add_argument("--check", action="store_true", help="closed-loop simulation of the AWS runs")
     ap.add_argument("--peak-rps", type=float, default=31 / 1.25, help="31 Locust users, ~1 request per 1.25 s")
     ap.add_argument("--fit", action="store_true", help="also refit the steady latency parameters (about a minute)")
     a = ap.parse_args(argv)

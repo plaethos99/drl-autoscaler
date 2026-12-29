@@ -40,13 +40,13 @@ from gymnasium import spaces
 
 # ----------------------------- CONFIG ---------------------------------------------------------
 QUICK = os.environ.get("QUICK") == "1"   # set True for a tiny smoke run (few minutes)
-# One model per tier. model-v0.3 retrains only the k8s tier (calibrated on AWS k3s); the vm and function
-# models stay at model-v0.2. MODES=k8s,vm,function trains all three.
+# One model per tier. model-v0.3 and v0.4 retrain only the k8s tier (v0.4: real cost of adding pods, measured on
+# AWS); the vm and function models stay at model-v0.2. MODES=k8s,vm,function trains all three.
 MODES = os.environ.get("MODES", "k8s").split(",")
 ALGOS = ["PPO", "DQN", "DDPG"]      # comparative study (Objective 1)
 SEEDS = [0, 1, 2, 3, 4]             # 5 seeds (v0.2 paper run)
-TIMESTEPS = 150_000                 # per (mode, algo, seed)
-EVAL_EPISODES = 10                  # per pattern per method
+TIMESTEPS = 300_000                 # per (mode, algo, seed); v0.3: 150 000 (p95 is noisy now, so learning is slower)
+EVAL_EPISODES = 20                  # per pattern per method
 NET_ARCH = [128, 128]               # same MLP for every algorithm (fair comparison)
 DEVICE = os.environ.get("DEVICE", "auto")             # DQN/DDPG device: auto (GPU if present), cpu, cuda
 N_WORKERS = int(os.environ.get("N_WORKERS", os.cpu_count() or 1))   # parallel training processes
@@ -82,10 +82,16 @@ PROFILES = {
     # its own queue because kube-proxy routes connections at random ("random": service rate 2.56 x mu,
     # overhead ~60 ms, p95 = overhead + 0.5 x service + 6 x queueing delay; median error 36 %). New pods are
     # ready after ~12 s (2-4 steps). The cluster HPA sees CPU capped at 100 % and averaged over 15 s.
+    # Since v0.4 (training/calibrate_transitions.py, 50 AWS runs replayed step by step): the SLA is judged on the
+    # p95 of the past 15 s, as measured on AWS, so one busy 5 s burst counts for three steps; p95 doubles
+    # (e^0.74) in the first 5 s of a new pod; removing a pod costs nothing measurable; p95 scatters with SD 0.65
+    # (log) around the model. This halves the error of the simulated SLA violations against AWS (14 -> 7 points)
+    # and reproduces that a fixed 6 pods beat model-v0.3.
     "k8s": dict(min_units=1, max_units=8, mu=(3.6, 4.2), overhead_ms=(45.0, 75.0),
                 startup_steps=(2, 4), unit_cost=1.0, cold_ms=(0.0, 0.0), max_queue_s=10.0,
                 latency="random", lat_mu_ratio=2.56, cpu_mu_ratio=1.86, k_service=0.5, k_queue=6.0,
-                hpa_util_cap=1.0, hpa_metric_steps=3),
+                hpa_util_cap=1.0, hpa_metric_steps=3,
+                p95_window=True, after_up=(0.74,), after_down=(), p95_noise=0.65, p95_noise_rho=0.72),
     # unit = a slice of one container's cgroup CPU quota (AWS testbed: 0.05 vCPU, 1..8 units); changes apply
     # instantly. Calibrated on AWS (training/calibrate_vm.py, 584 steps, 10 runs): ONE server whose speed
     # grows with the quota ("shared"), mu 3.7-4.1 req/s per unit across runs (3.5 from CPU time per
@@ -280,17 +286,6 @@ class CloudScalingEnv(gym.Env):
             extra += curve[since] if since < len(curve) else 0.0
         return math.exp(extra)
 
-    def _load_factor(self):
-        """What the queueing formula misses about the load, as measured on replayed runs ("p95_corr": constant,
-        x utilisation, x rising load, x falling load; log p95, load change per step in 10 req/s, 15 s averages)."""
-        self.rate_win = (self.rate_win + [float(np.mean([w[0] for w in self.win]))])[-OBS_WINDOW_STEPS - 1:]
-        corr = self.p.get("p95_corr")
-        if not corr:
-            return 1.0
-        slope = (self.rate_win[-1] - self.rate_win[0]) / OBS_WINDOW_STEPS / 10.0
-        util = min(1.0, self.rate_win[-1] / (max(self.units, 1) * self.cpu_mu))
-        return math.exp(corr[0] + corr[1] * util + corr[2] * max(slope, 0.0) + corr[3] * max(-slope, 0.0))
-
     def _noise_factor(self):
         """p95 scatters around the model from step to step ("p95_noise": SD of log p95, "p95_noise_rho":
         correlation with the step before)."""
@@ -329,7 +324,6 @@ class CloudScalingEnv(gym.Env):
         # What the agent sees is what the real controller sees: request rate and p95 of the *past*
         # OBS_WINDOW_STEPS steps (Prometheus window), never the rate of the step about to happen.
         self.win = [(float(self.rps[0]), float(self.overhead), 1.0)] * OBS_WINDOW_STEPS
-        self.rate_win = [float(self.rps[0])] * (OBS_WINDOW_STEPS + 1)
         self.prev_obs_rps = float(self.rps[0])
         return self._obs(), {}
 
@@ -421,7 +415,7 @@ class CloudScalingEnv(gym.Env):
         self.win = (self.win + [(arrivals / DT, p95, max(arrivals, 1.0))])[-OBS_WINDOW_STEPS:]
         if p.get("p95_window"):        # the SLA is judged on the p95 that is measured: over the past 15 s
             p95 = pooled_p95([w[1] for w in self.win], [w[2] for w in self.win])
-        p95 = min(p95 * self._load_factor() * self._noise_factor(), CLIENT_TIMEOUT_MS)
+        p95 = min(p95 * self._noise_factor(), CLIENT_TIMEOUT_MS)
         cpu = float(min(1.0, served / max(eff_units * self.cpu_mu * DT, 1e-6)))
         # utilisation vs CPU *request* — what HPA actually sees. Pods may burst above their request (up to 3x by
         # default); with request = limit (k8s testbed) it saturates at 100 % ("hpa_util_cap": 1.0).
@@ -727,7 +721,7 @@ print(equal_cost.to_string(index=False))
 
 # %%
 metadata = dict(
-    version="v0.3-k8s-calibrated-aws-k3s",
+    version="v0.4-k8s-measured-scaling-cost",
     obs_window_steps=OBS_WINDOW_STEPS,
     train_patterns=TRAIN_PATTERNS, heldout_patterns=HELDOUT_PATTERNS,
     trace_dataset=dict(name="Azure Functions Invocation Trace 2021", license="CC-BY 4.0", url=TRACE_URL,

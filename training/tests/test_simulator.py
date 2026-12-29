@@ -94,6 +94,7 @@ def test_k8s_latency_matches_aws_calibration():
     env = Env(mode="k8s", randomize=False, fixed_pattern="steady")
     env.reset(seed=0)
     env.mu, env.overhead = 3.9, 60.0          # calibrated centre values
+    env.p = {**env.p, "after_up": (), "p95_noise": 0.0}      # the steady-state model without the measured scatter
 
     def run(units, rps, steps=8):
         env.units, env.queue, env.pending = units, 0.0, []
@@ -120,3 +121,28 @@ def test_k8s_new_pods_start_after_a_delay():
     env.step_target(4)
     _, _, _, _, info = env.step_target(4)
     assert info["units"] == 4 and info["pending"] == 0
+
+
+def test_k8s_simulator_reproduces_the_aws_violations():
+    """AWS (docs/aws-results-k8s-v0.3): static 4 pods 26.7 %, static 6 pods 7.7 % on paper5min; 48.3 and 15.7 % on real
+    traffic. The simulator must stay in that region, and a fixed 6 pods must not look nearly free of violations."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import calibrate_transitions as ct
+    ns = ct.load_simulator()
+    v = {(s, m): ct.closed_loop(ns, {}, s, m, 24.8, seeds=20)[0]
+         for s in ("paper5min", "azure_typical") for m in ("static4", "static6")}
+    assert 20 < v["paper5min", "static4"] < 40 and 7 < v["paper5min", "static6"] < 24
+    assert 24 < v["azure_typical", "static4"] < 55 and 8 < v["azure_typical", "static6"] < 24
+
+
+def test_a_new_pod_costs_latency_and_removing_one_does_not():
+    env = Env(mode="k8s", randomize=False, fixed_pattern="steady")
+    env.p = {**env.p, "p95_noise": 0.0, "p95_window": False}
+    env.reset(seed=0)
+    env.mu, env.overhead, env.startup = 3.9, 60.0, 1
+    env.rps[:] = 8.0
+    env.units, env.pending = 5, []
+    p95 = [env.step_target(n)[4]["p95"] for n in (5, 5, 6, 6, 6, 5, 5)]
+    assert p95[3] > 1.4 * p95[1]            # the step in which the sixth pod starts to serve
+    assert p95[5] < 1.4 * p95[1]            # the step after removing it
