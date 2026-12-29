@@ -9,10 +9,10 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from autoscaler.adapters.k8s import KubectlAdapter, PodCgroupUsage, Snapshot, pod_cgroup  # noqa: E402
+from autoscaler.adapters.k8s import KubectlAdapter, PodCgroupUsage, ResizeAdapter, Snapshot, pod_cgroup  # noqa: E402
 from autoscaler.config import TIERS  # noqa: E402
 from autoscaler.decisionlog import DecisionLog  # noqa: E402
-from autoscaler.policies import ObservePolicy, RLPolicy, ThresholdPolicy  # noqa: E402
+from autoscaler.policies import ObservePolicy, RandomPolicy, RLPolicy, ThresholdPolicy  # noqa: E402
 from autoscaler.prom import Metrics  # noqa: E402
 from autoscaler.report import report  # noqa: E402
 from autoscaler.state import StateBuilder  # noqa: E402
@@ -200,3 +200,65 @@ def test_model_release_is_chosen_per_tier(monkeypatch):
     assert Settings(tier="vm").release == "model-v0.2" and Settings(tier="k8s").release == "model-v0.3"
     monkeypatch.setenv("MODEL_RELEASE", "model-v9")
     assert Settings(tier="k8s").release == "model-v9"
+
+
+# ---- tier k8s_resize: one pod, CPU changed in place ----
+
+def _resize_pod(spec="400m", actual="400m", name="classifier-x", deleting=False, ready=True):
+    p = pod("x", ready=ready, deleting=deleting)
+    p["metadata"]["name"] = name
+    p["spec"] = {"containers": [{"name": "classifier", "resources": {"limits": {"cpu": spec}}}]}
+    p["status"]["containerStatuses"] = [{"name": "classifier", "restartCount": 0,
+                                         "resources": {"limits": {"cpu": actual}}}]
+    return p
+
+
+class FakeResize(ResizeAdapter):
+    def __init__(self, *pods):
+        super().__init__("imgsvc", "classifier", 0.1)
+        self.payload, self.calls = {"items": list(pods)}, []
+
+    def _run(self, *args):
+        self.calls.append(args)
+        return json.dumps(self.payload) if args[0] == "get" else ""
+
+
+@pytest.mark.parametrize("spec,actual,units,pending", [("400m", "400m", 4, 0), ("600m", "400m", 6, 2),
+                                                       ("200m", "400m", 2, 0), ("0.8", "800m", 8, 0)])
+def test_resize_adapter_reads_wanted_and_applied_cpu(spec, actual, units, pending):
+    a = FakeResize(_resize_pod(spec, actual), _resize_pod(name="old", deleting=True))
+    assert a.current_units() == units and a.pending() == pending
+    assert [p.ready for p in a.last.pods] == [True]
+
+
+def test_resize_adapter_patches_request_and_limit_of_the_running_pod():
+    a = FakeResize(_resize_pod())
+    a.current_units()
+    a.set_units(7)
+    *args, patch = a.calls[-1]
+    assert args == ["patch", "pod", "classifier-x", "--subresource", "resize", "--patch"]
+    (c,) = json.loads(patch)["spec"]["containers"]
+    assert c == {"name": "classifier", "resources": {"requests": {"cpu": "700m"}, "limits": {"cpu": "700m"}}}
+
+
+def test_resize_adapter_refuses_several_pods():
+    with pytest.raises(RuntimeError):
+        FakeResize(_resize_pod(), _resize_pod(name="second")).refresh()
+
+
+def test_random_policy_stays_in_range_and_moves_both_ways():
+    p, units, moves = RandomPolicy(8, seed=1), 5, []
+    for _ in range(300):
+        new = p.decide(m(), units)[0]
+        moves.append(new - units)
+        units = new
+        assert 2 <= units <= 8
+    assert min(moves) == -2 and max(moves) == 2 and 0.2 < sum(d != 0 for d in moves) / 300 < 0.5
+
+
+def test_resize_tier_costs_the_same_per_unit_as_pods_and_needs_a_model(monkeypatch):
+    from autoscaler.config import Settings
+    monkeypatch.delenv("MODEL_RELEASE", raising=False)
+    assert TIERS["k8s_resize"] == TIERS["k8s"]
+    with pytest.raises(ValueError):
+        Settings(tier="k8s_resize").release

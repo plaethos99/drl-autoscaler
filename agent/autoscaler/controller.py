@@ -12,7 +12,7 @@ from .adapters.vm_docker import CgroupUsage, DockerCpuAdapter
 from .config import DT_S, SLA_P95_MS, Settings
 from .decisionlog import DecisionLog
 from .guards import Guards
-from .policies import ObservePolicy, RLPolicy, StaticPolicy, ThresholdPolicy
+from .policies import ObservePolicy, RandomPolicy, RLPolicy, StaticPolicy, ThresholdPolicy
 from .prom import Prometheus, PromError
 from .state import StateBuilder
 
@@ -25,6 +25,9 @@ def make_adapter(s: Settings):
     if s.tier == "k8s":
         from .adapters.k8s import KubectlAdapter
         return KubectlAdapter(s.k8s_namespace, s.k8s_deployment)
+    if s.tier == "k8s_resize":
+        from .adapters.k8s import ResizeAdapter
+        return ResizeAdapter(s.k8s_namespace, s.k8s_deployment, s.profile["cpus_per_unit"])
     raise ValueError(f"tier {s.tier!r} has no adapter yet")
 
 
@@ -46,6 +49,8 @@ def make_policy(s: Settings):
         return ThresholdPolicy(p["cpus_per_unit"], s.hpa_target, s.hpa_tolerance, s.hpa_window), ""
     if s.policy == "static":
         return StaticPolicy(s.static_units or max(p["min_units"], p["max_units"] // 2)), ""
+    if s.policy == "random":
+        return RandomPolicy(p["max_units"]), ""
     if s.policy == "hpa":
         if s.tier != "k8s":
             raise ValueError("--policy hpa observes the Kubernetes HPA; it only applies to --tier k8s")
@@ -63,7 +68,7 @@ def run(s: Settings) -> str:
             usage = CgroupUsage(s.container)
         except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
             log.warning("cgroup CPU reader unavailable (%s); using cAdvisor via Prometheus", exc)
-    elif s.tier == "k8s":    # pods' cgroups on this node (the controller runs on the k3s node)
+    elif s.tier in ("k8s", "k8s_resize"):    # pods' cgroups on this node (the controller runs on the k3s node)
         from .adapters.k8s import PodCgroupUsage
         usage = PodCgroupUsage(adapter)
     prom = Prometheus(s.prom_url, s.window, s.container, usage=usage)

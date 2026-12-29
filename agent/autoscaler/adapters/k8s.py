@@ -74,6 +74,68 @@ class KubectlAdapter:
         self._run("scale", f"deployment/{self.deployment}", f"--replicas={units}")
 
 
+def cpu_cores(quantity) -> float:
+    """Kubernetes CPU quantity -> cores: "100m" -> 0.1, "1" -> 1.0."""
+    q = str(quantity)
+    return float(q[:-1]) / 1000.0 if q.endswith("m") else float(q)
+
+
+class ResizeAdapter(KubectlAdapter):
+    """Tier "k8s_resize": ONE classifier pod whose CPU (request = limit) is changed while it runs, with the pod's
+    `resize` subresource (in-place pod resize, stable since Kubernetes 1.35). No pod starts, so capacity follows
+    within the time the kubelet needs to write the new cgroup quota. 1 unit = the same CPU as one pod of the
+    "k8s" tier, so units (and cost) of the two tiers compare directly.
+
+    pending = units asked for that the kubelet has not applied yet (status.containerStatuses[].resources)."""
+
+    def __init__(self, namespace: str, deployment: str, cpus_per_unit: float, **kw):
+        super().__init__(namespace, deployment, **kw)
+        self.cpus_per_unit = cpus_per_unit
+        self.restarts = 0
+
+    def _units(self, resources: dict) -> int:
+        return max(1, round(cpu_cores(resources["limits"]["cpu"]) / self.cpus_per_unit))
+
+    def refresh(self) -> Snapshot:
+        items = json.loads(self._run("get", "pod", "-l", self.selector, "-o", "json"))["items"]
+        live = [it for it in items if not it["metadata"].get("deletionTimestamp")]
+        if len(live) != 1:
+            raise RuntimeError(f"in-place resizing needs exactly 1 {self.deployment} pod, found {len(live)}")
+        meta, spec, status = live[0]["metadata"], live[0]["spec"], live[0].get("status", {})
+        wanted = self._units(next(c for c in spec["containers"] if c["name"] == self.deployment)["resources"])
+        cs = next((c for c in status.get("containerStatuses", []) if c["name"] == self.deployment), {})
+        self.restarts = int(cs.get("restartCount", 0))
+        actual = self._units(cs["resources"]) if cs.get("resources", {}).get("limits", {}).get("cpu") else wanted
+        ready = any(c.get("type") == "Ready" and c.get("status") == "True" for c in status.get("conditions", []))
+        self.last = Snapshot(wanted, min(actual, wanted), [Pod(meta["uid"], meta["name"], ready)])
+        return self.last
+
+    def set_units(self, units: int) -> None:
+        name = (self.last or self.refresh()).pods[0].name
+        cpu = f"{round(units * self.cpus_per_unit * 1000)}m"
+        patch = {"spec": {"containers": [{"name": self.deployment,
+                                          "resources": {"requests": {"cpu": cpu}, "limits": {"cpu": cpu}}}]}}
+        self._run("patch", "pod", name, "--subresource", "resize", "--patch", json.dumps(patch))
+
+    def prepare(self, units: int, timeout_s: float = 300.0) -> None:
+        """Before a run: scale the Deployment to one ready pod, then give it `units`."""
+        self._run("scale", f"deployment/{self.deployment}", "--replicas=1")
+        deadline, asked = time.monotonic() + timeout_s, False
+        while time.monotonic() < deadline:
+            try:
+                snap = self.refresh()
+            except RuntimeError:            # surplus pods still going away, or none yet
+                snap = None
+            if snap and snap.pods[0].ready:
+                if asked and snap.spec == units and snap.pending == 0:
+                    return
+                if not asked:
+                    self.set_units(units)
+                    asked = True
+            time.sleep(1.0)
+        raise RuntimeError(f"no single ready pod with {units} units after {timeout_s:.0f} s")
+
+
 def pod_cgroup(uid: str, root: str = "/sys/fs/cgroup") -> str | None:
     """cgroup v2 directory of a pod (systemd or cgroupfs driver, any QoS class)."""
     u = uid.replace("-", "_")

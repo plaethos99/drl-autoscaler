@@ -12,16 +12,20 @@
 #   ./run_test.sh hpa40     [scenario] # same, other CPU target (hpa<percent>)
 #   ./run_test.sh static    [scenario] # fixed 4 units, the simulator's static baseline
 #   ./run_test.sh static6   [scenario] # fixed 6 units (static<units>), e.g. an equal-cost baseline
+#   ./run_test.sh random    [scenario] # calibration: random changes of 1-2 units
 #
 # scenario: paper5min (default) | steady | periodic | ramp | spike | double_spike | sawtooth | azure_*
-# Env: MU_PER_UNIT (default 9.5), PEAK_USERS (default from MU), DURATION_S (300), START_UNITS (2),
+#
+# Env: SCALING=resize (TIER=k8s only): one pod whose CPU is resized while it runs (tier k8s_resize), results in
+#      ~/results-resize. Default: the number of pods is changed.
+#      MU_PER_UNIT (default 9.5), PEAK_USERS (default from MU), DURATION_S (300), START_UNITS (2),
 #      CPUS_PER_UNIT (vm, 0.5; ec2-setup.sh sets 0.05 on a 2-vCPU box) / POD_CPUS (k8s, 0.1),
 #      LOADGEN_URL (Locust on the load-generator box; set in /etc/profile.d by the setup scripts)
 set -euo pipefail
 
 DIR=/opt/drl-autoscaler
 VENV=/opt/venv
-POLICY="${1:?usage: run_test.sh calibrate|rl|rl-shadow|threshold|hpa[pct]|static[units] [scenario]}"
+POLICY="${1:?usage: run_test.sh calibrate|rl|rl-shadow|threshold|hpa[pct]|static[units]|random [scenario]}"
 SCENARIO="${2:-paper5min}"
 TIER="${TIER:-vm}"
 MU="${MU_PER_UNIT:-9.5}"
@@ -30,9 +34,15 @@ START_UNITS="${START_UNITS:-2}"
 MAX_UNITS=8
 CAL_UNITS="${CAL_UNITS:-4}"                 # calibration allocation (units)
 CAL_PEAK_USERS="${CAL_PEAK_USERS:-40}"      # calibration ramp goes from 10 % to 90 % of this
+KIND="$TIER"                                # which cluster/box; TIER also says how it is scaled
+if [ "${SCALING:-}" = resize ]; then
+  [ "$TIER" = k8s ] || { echo "SCALING=resize needs TIER=k8s"; exit 1; }
+  TIER=k8s_resize
+  RESULTS="${RESULTS:-$HOME/results-resize}"
+fi
 RESULTS="${RESULTS:-$HOME/results}"
 mkdir -p "$RESULTS"
-case "$TIER" in
+case "$KIND" in
   vm)  CPU_UNIT="${CPUS_PER_UNIT:-0.5}" ;;
   k8s) CPU_UNIT="${POD_CPUS:-0.1}"; export PROM_URL="${PROM_URL:-http://127.0.0.1:30090}" POD_CPUS="$CPU_UNIT" ;;
   *)   echo "unknown TIER $TIER (vm | k8s)"; exit 1 ;;
@@ -43,8 +53,17 @@ HPA_YAML="$DIR/apps/image-service/k8s/testbed/hpa.yaml"
 
 # Set the allocation before a run (k8s: also remove any HPA and wait until all pods are ready).
 set_units() {
-  if [ "$TIER" = k8s ]; then
+  if [ "$KIND" = k8s ]; then
     kubectl -n "$NS" delete hpa classifier --ignore-not-found >/dev/null
+  fi
+  if [ "$TIER" = k8s_resize ]; then
+    (cd "$DIR/agent" && "$VENV/bin/python" -m autoscaler set "$1")
+  elif [ "$TIER" = k8s ]; then
+    # A pod left over from a resize run keeps its own CPU: replace it by a standard one.
+    kubectl -n "$NS" get pod -l app=classifier \
+      -o jsonpath='{range .items[*]}{.metadata.name} {.spec.containers[0].resources.limits.cpu}{"\n"}{end}' |
+      awk -v cpu="$(python3 -c "print(f'{round(1000 * $CPU_UNIT)}m')")" 'NF == 2 && $2 != cpu {print $1}' |
+      xargs -r kubectl -n "$NS" delete pod >/dev/null
     kubectl -n "$NS" scale deployment/classifier --replicas="$1" >/dev/null
     kubectl -n "$NS" rollout status deployment/classifier --timeout=300s >/dev/null
   else
@@ -71,6 +90,7 @@ case "$POLICY" in
               N="${POLICY#static}"; N="${N:-4}"
               [ "$N" -ge 1 ] && [ "$N" -le "$MAX_UNITS" ] || { echo "static units must be 1..$MAX_UNITS"; exit 1; }
               ARGS=(--policy static --static-units "$N"); START="$N" ;;
+  random)     ARGS=(--policy random);        START=5 ;;
   *) echo "unknown policy $POLICY"; exit 1 ;;
 esac
 PEAK="${PEAK_USERS:-$PEAK_DEFAULT}"

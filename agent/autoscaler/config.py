@@ -20,6 +20,9 @@ TIERS = {
     # unit = 1 classifier pod with a fixed CPU (request = limit, POD_CPUS; 0.1 vCPU on the AWS k3s testbed,
     # apps/image-service/k8s/testbed). New pods take time to start: the controller sees them as "pending".
     "k8s": dict(min_units=1, max_units=8, cpus_per_unit=float(os.getenv("POD_CPUS", "0.1")), unit_cost=1.0),
+    # Same cluster and same CPU per unit, but ONE classifier pod whose CPU is changed while it runs (in-place pod
+    # resize): 1..8 units = 0.1..0.8 vCPU, no pod start-up.
+    "k8s_resize": dict(min_units=1, max_units=8, cpus_per_unit=float(os.getenv("POD_CPUS", "0.1")), unit_cost=1.0),
 }
 
 
@@ -34,7 +37,7 @@ def _env(name: str, default: str) -> str:
 @dataclass
 class Settings:
     tier: str = "vm"
-    policy: str = "rl"                 # rl | threshold | static | hpa (k8s: the cluster's own HPA scales)
+    policy: str = "rl"                 # rl | threshold | static | random | hpa (k8s: the cluster's own HPA)
     shadow: bool = False               # rl: compute + log decisions, but never apply them
     duration_s: float = 0.0            # 0 = run until stopped
     run_id: str = ""
@@ -74,4 +77,6 @@ class Settings:
 
     @property
     def release(self) -> str:
+        if not self.model_release and self.tier not in DEFAULT_RELEASE:
+            raise ValueError(f"no released model for tier {self.tier!r} yet; set MODEL_RELEASE")
         return self.model_release or DEFAULT_RELEASE[self.tier]

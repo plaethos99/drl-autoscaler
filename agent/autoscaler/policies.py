@@ -59,3 +59,16 @@ class ObservePolicy:
 
     def decide(self, m: Metrics, units: int, pending: int = 0) -> tuple[int, float, list]:
         return units, 0.0, []
+
+
+class RandomPolicy:
+    """Calibration only: every step, with probability 0.4, moves 1 or 2 units up or down (2..max). Many changes that
+    don't depend on the load show what a change itself does to latency."""
+
+    def __init__(self, max_units: int, min_units: int = 2, prob: float = 0.4, seed: int | None = None):
+        import random
+        self.lo, self.hi, self.prob, self.rng = min_units, max_units, prob, random.Random(seed)
+
+    def decide(self, m: Metrics, units: int, pending: int = 0):
+        delta = self.rng.choice([-2, -1, 1, 2]) if self.rng.random() < self.prob else 0
+        return max(self.lo, min(self.hi, units + delta)), 0.0, []
