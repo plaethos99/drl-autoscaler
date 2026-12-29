@@ -4,6 +4,9 @@
 violations in simulation). With separate pods it did not ([v0.4](../sim-results-v0.4/README.md)). Released as
 [`model-v0.5`](https://github.com/plaethos99/drl-autoscaler/releases/tag/model-v0.5) (**PPO seed 3**), for this tier only.
 
+**On AWS** ([results](../aws-results-k8s-resize-v0.5/README.md)) it also beats a fixed allocation of the same cost, but has no
+fewer violations than the 50 % threshold rule, and real traffic is much harder than simulated here.
+
 ## What is different from the `k8s` tier
 
 One classifier pod keeps running and its CPU limit is changed (0.1 to 0.8 vCPU, `pods/resize`,

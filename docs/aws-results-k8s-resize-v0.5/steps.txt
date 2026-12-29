@@ -1,0 +1,14 @@
+azure_typical
+load  000000135566565543455655766667864577654443454442000000000000
+rl: slow 80/300, of these load > units x 7.2: 0, at 8 units: 39, > 1000 ms: 10
+slow  ......45554...33....1211221.454.451.....143244..............
+threshold50: slow 71/300, of these load > units x 7.2: 0, at 8 units: 44, > 1000 ms: 17
+slow  ......3555541.......1211.11.2522253......342321.............
+static5: slow 127/300, of these load > units x 7.2: 0, at 8 units: 0, > 1000 ms: 22
+static6: slow 94/300, of these load > units x 7.2: 0, at 8 units: 0, > 1000 ms: 1
+paper5min
+rl: slow 24/300, of these load > units x 7.2: 0, at 8 units: 6, > 1000 ms: 4
+slow  243.....................2553................................
+threshold50: slow 24/300, of these load > units x 7.2: 0, at 8 units: 11, > 1000 ms: 10
+static5: slow 70/300, of these load > units x 7.2: 0, at 8 units: 0, > 1000 ms: 7
+static6: slow 46/300, of these load > units x 7.2: 0, at 8 units: 0, > 1000 ms: 0

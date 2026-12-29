@@ -280,6 +280,12 @@ tiers never share CPU. It reuses the same load generator: every run sends its ow
    The box's `/etc/profile.d` sets `TIER=k8s`, so the policies default to `rl hpa static`; `hpa` runs apply
    [`hpa.yaml`](../apps/image-service/k8s/testbed/hpa.yaml) for the run and delete it afterwards. RL uses
    `model-v0.3` (the controller's default for this tier).
+5. **Optional: resize one pod instead of adding pods** (tier `k8s_resize`, `model-v0.5`; about 3 h 45 min, results in
+   `~/results-resize`, [results of 2026-12-29](aws-results-k8s-resize-v0.5/README.md)):
+
+   ```
+   curl -fsSL https://raw.githubusercontent.com/plaethos99/drl-autoscaler/main/agent/scripts/run_all.sh | SCALING=resize MU_PER_UNIT=7.2 REPEATS=5 SHADOW=0 SCENARIOS='paper5min azure_typical' POLICIES='rl threshold50 static5 static6' bash
+   ```
 
 If an earlier `run_all.sh` left its tmux session open, it prints `duplicate session: drl` and starts nothing:
 `tmux kill-session -t drl` first (only when no run is in progress).
