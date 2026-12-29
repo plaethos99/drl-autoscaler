@@ -124,6 +124,10 @@ pods: its average of 6 is made of periods with 4–5 ready pods and periods with
 
 ## What this means for the next model
 
+*Update 2026-12-29: done, see the [v0.4 experiment](../sim-results-v0.4/README.md). Replaying these runs showed that a new
+pod doubles p95 for its first 5 s, while removing one costs nothing measurable. With that in the simulator, RL learns to
+hardly scale and does not beat a fixed allocation: pods start too slowly for these loads. The original list:*
+
 * Charge each scaling action more in the reward, or give the k8s profile a slower and noisier start-up and a
   latency penalty right after a change, so the policy learns to change less often.
 * Add a hold-time / hysteresis option to the controller (as the HPA's stabilisation window does).
